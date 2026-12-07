@@ -216,7 +216,7 @@ header h2 {
   align-content: center;
 }
 
-ul.socialicons.socialicons {
+ul.profile-links.profile-links {
   display: grid;
   grid-auto-flow: column;
   justify-content: flex-end;
@@ -228,16 +228,16 @@ ul.socialicons.socialicons {
   }
 }
 
-footer .socialicons.socialicons {
+footer .profile-links.profile-links {
   justify-content: center;
 }
 
-footer .socialicons a {
+footer .profile-links a {
   color: var(--white);
 }
 
-.socialicons a:hover,
-.socialicons a:focus {
+.profile-links a:hover,
+.profile-links a:focus {
   transition: color 200ms ease;
   text-decoration: none;
 }
