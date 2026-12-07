@@ -246,21 +246,16 @@ footer .profile-links a {
   display: block;
   width: 20px;
   height: 20px;
-}
-
-.icon,
-.icon::after {
-  background: var(--white);
-  transition-property: background-color, background-image, opacity;
-  transition-duration: 200ms;
-  transition-timing-function: ease;
+  color: var(--white);
+  background-color: currentColor;
+  transition: color 200ms ease;
 }
 
 .icon-github {
   mask-image: url("../images/social/github.svg");
 
   &:hover {
-    background-color: #93939e;
+    color: #93939e;
   }
 }
 
@@ -268,7 +263,7 @@ footer .profile-links a {
   mask-image: url("../images/social/bluesky.svg");
 
   &:hover {
-    background-color: #0085ff;
+    color: #0085ff;
   }
 }
 
@@ -282,14 +277,15 @@ footer .profile-links a {
       #d6249f 60%,
       #285aeb 90%);
 
-  &:after {
+  &::after {
     content: "";
     position: absolute;
     inset: 0;
+    background-color: currentColor;
   }
 
-  &:hover::after {
-    opacity: 0;
+  &:hover {
+    color: rgb(255 255 255 / 0);
   }
 }
 
@@ -297,7 +293,7 @@ footer .profile-links a {
   mask-image: url("../images/social/envelope.svg");
 
   &:hover {
-    background-color: #94b1f5;
+    color: #94b1f5;
   }
 }
 
