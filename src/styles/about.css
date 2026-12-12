@@ -91,3 +91,95 @@ a.aboutLink:focus-visible {
     text-box-trim: trim-start;
   }
 }
+
+.typewheel-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 667 / 500;
+  overflow: clip;
+  container-type: inline-size;
+  container-name: typewheel-card;
+  display: grid;
+  grid-template-columns: 50% 50%;
+  background: radial-gradient(circle at 12% 8%, #6d6d6d 0%, #484848 45%, #161616 100%);
+}
+
+.typewheel-info {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  text-align: center;
+  padding: 16cqi 2cqi 5.5cqi 4cqi;
+}
+
+.typewheel-info h3 {
+  margin: 0;
+  color: var(--white);
+  font-size: 7.8cqi;
+  font-variation-settings: var(--ff-semi);
+  line-height: 1.15;
+  white-space: nowrap;
+  text-align: center;
+  text-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
+}
+
+.typewheel-badge {
+  display: block;
+  width: 37cqi;
+  max-width: 100%;
+  border-radius: 1.4cqi;
+  transition: scale 150ms ease;
+
+  &:hover,
+  &:focus-visible {
+    scale: 1.03;
+  }
+
+  &:active {
+    scale: 0.98;
+  }
+
+  img {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+}
+
+.typewheel-stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  perspective: 140cqi;
+}
+
+.typewheel-device {
+  position: relative;
+  width: 28.5cqi;
+  aspect-ratio: 375 / 800;
+  border-radius: 1.2cqi;
+  overflow: hidden;
+  isolation: isolate;
+  clip-path: inset(0 round 1.2cqi);
+  translate: -2cqi -1cqi;
+  transform: rotateZ(-19deg) rotateX(12deg) rotateY(-8deg);
+  box-shadow:
+    0 2.8cqi 4.2cqi rgb(0 0 0 / 0.65),
+    0 0.8cqi 1.5cqi rgb(0 0 0 / 0.45),
+    0 0 0 1px rgb(255 255 255 / 0.12);
+}
+
+.typewheel-device iframe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 375px;
+  height: 800px;
+  border: 0;
+  transform-origin: top left;
+  transform: scale(0.36);
+  transform: scale(tan(atan2(28.5cqi, 375px)));
+}

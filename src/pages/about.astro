@@ -25,7 +25,7 @@ import mastercard from "../images/about/mastercard.svg";
 import meta from "../images/about/meta.svg";
 import ubisoft from "../images/about/ubisoft.svg";
 import milano from "../images/about/milano@2x.jpg";
-import typewheelPortfolio from "../images/projects/side/typewheel_portfolio.jpg";
+import googlePlay from "../images/googlePlay.svg";
 import dotsPortfolio from "../images/projects/side/dots_portfolio.jpg";
 import wechatUIKit from "../images/projects/side/wechat-ui-kit.jpg";
 import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badges.png";
@@ -295,17 +295,28 @@ minmax(150px, 1fr))"
           applications. The userbase totals more than 90&nbsp;000 users.
         </p>
         <div class="multi-col" style="--gtc: repeat(2, 1fr);">
-          <a
-            target="_blank"
-            rel="noreferrer"
-            href="https://play.google.com/store/apps/details?id=com.alexismorin.typewheel2"
-          >
-            <Image
-              src={typewheelPortfolio}
-              style="width: 100%; height: auto;"
-              alt="Type Wheel for Pokémon. An app screenshot with 2 wheels for selecting Pokémon Types. A badge reads Get it on Google play."
-            />
-          </a>
+          <div class="typewheel-card">
+            <div class="typewheel-info">
+              <h3>Type Wheel<br />for<br />Pokémon</h3>
+              <a
+                class="typewheel-badge"
+                target="_blank"
+                rel="noreferrer"
+                href="https://play.google.com/store/apps/details?id=com.alexismorin.typewheel2"
+              >
+                <Image src={googlePlay} alt="Get it on Google Play" />
+              </a>
+            </div>
+            <div class="typewheel-stage">
+              <div class="typewheel-device">
+                <iframe
+                  src="https://typewheel.alexismorin.com"
+                  title="Type Wheel for Pokémon interactive web app"
+                  loading="lazy"
+                ></iframe>
+              </div>
+            </div>
+          </div>
           <a
             target="_blank"
             rel="noreferrer"
