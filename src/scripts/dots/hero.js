@@ -1,12 +1,11 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { FigmadotsWatchFace } from "./watchface.js";
 
 const DEFAULT_GLB_URL = "/dots/pixel-watch-5-polished-silver.glb";
-const DEFAULT_DRACO_DECODER_PATH = "/dots/draco/";
 
 // Exact Matte Black / Obsidian PBR material tuning matching the Play Store hero renders
 const MATTE_BLACK_MATERIALS = {
@@ -108,8 +107,7 @@ export async function mountHeroWatches(container, options = {}) {
 
   const {
     glbUrl = DEFAULT_GLB_URL,
-    dracoDecoderPath = DEFAULT_DRACO_DECODER_PATH,
-    drawableBase,
+    spriteUrl,
     themeId = "6",
     enableZoom = true,
     fillRatio = 0.86,
@@ -197,7 +195,7 @@ export async function mountHeroWatches(container, options = {}) {
 
   for (const spec of TRIO_SPECS) {
     const face = new FigmadotsWatchFace({
-      drawableBase,
+      spriteUrl,
       style: spec.style,
       themeId,
     });
@@ -313,16 +311,10 @@ export async function mountHeroWatches(container, options = {}) {
   updateClocks();
   clockTimer = window.setInterval(updateClocks, 500);
 
-  const dracoLoader = new DRACOLoader();
-  dracoLoader.setDecoderPath(dracoDecoderPath);
+  await MeshoptDecoder.ready;
   const loader = new GLTFLoader();
-  loader.setDRACOLoader(dracoLoader);
-  let gltf;
-  try {
-    gltf = await loader.loadAsync(glbUrl);
-  } finally {
-    dracoLoader.dispose();
-  }
+  loader.setMeshoptDecoder(MeshoptDecoder);
+  const gltf = await loader.loadAsync(glbUrl);
   if (disposed) return null;
 
   const template = gltf.scene;

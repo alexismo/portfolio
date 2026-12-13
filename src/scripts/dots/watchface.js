@@ -1,4 +1,6 @@
-const DEFAULT_DRAWABLE_BASE = "/dots/drawable/";
+import SPRITE_MAP from "./drawable-sprite.json";
+
+const DEFAULT_SPRITE_URL = "/dots/drawable-sprite.webp";
 
 export const THEMES = [
   { id: "0", name: "Mono", colors: ["#FFFFFF", "#FFFFFF", "#FFFFFF"] },
@@ -42,18 +44,7 @@ const DIGIT_UNITS_MAP = [
   "digit_units_9",
 ];
 
-const ASSET_NAMES = Array.from(
-  new Set([
-    "minutes_track",
-    "hours_track",
-    "minutes_hand",
-    "hours_hand",
-    "min_full_rotation",
-    "hr_full_rotation",
-    ...DIGIT_TENS_MAP,
-    ...DIGIT_UNITS_MAP,
-  ])
-);
+const spriteLoadCache = new Map();
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -64,21 +55,35 @@ function loadImage(src) {
   });
 }
 
+function loadSpriteImage(src) {
+  let promise = spriteLoadCache.get(src);
+  if (!promise) {
+    promise = loadImage(src).catch((err) => {
+      spriteLoadCache.delete(src);
+      throw err;
+    });
+    spriteLoadCache.set(src, promise);
+  }
+  return promise;
+}
+
 export class FigmadotsWatchFace {
   constructor(options = {}) {
     const {
-      drawableBase = DEFAULT_DRAWABLE_BASE,
+      spriteUrl = DEFAULT_SPRITE_URL,
+      spriteMap = SPRITE_MAP,
       style = "minimal",
       themeId = "4",
     } = options;
 
-    this.drawableBase = drawableBase.endsWith("/") ? drawableBase : `${drawableBase}/`;
+    this.spriteUrl = spriteUrl;
+    this.spriteMap = spriteMap;
+    this.spriteImage = null;
     this.canvas = document.createElement("canvas");
     this.canvas.width = 900;
     this.canvas.height = 900;
     this.ctx = this.canvas.getContext("2d");
 
-    this.images = new Map();
     this.tintCache = new Map();
     this.style = STYLES.some((s) => s.id === style) ? style : "minimal";
     this.theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
@@ -86,15 +91,7 @@ export class FigmadotsWatchFace {
   }
 
   async loadAssets() {
-    const entries = await Promise.all(
-      ASSET_NAMES.map(async (name) => {
-        const img = await loadImage(`${this.drawableBase}${name}.png`);
-        return [name, img];
-      })
-    );
-    for (const [name, img] of entries) {
-      this.images.set(name, img);
-    }
+    this.spriteImage = await loadSpriteImage(this.spriteUrl);
   }
 
   setStyle(styleId) {
@@ -117,17 +114,27 @@ export class FigmadotsWatchFace {
     const cached = this.tintCache.get(cacheKey);
     if (cached) return cached;
 
-    const img = this.images.get(name);
-    if (!img) return null;
+    const frame = this.spriteMap[name];
+    if (!frame || !this.spriteImage) return null;
 
     const off = document.createElement("canvas");
-    off.width = img.naturalWidth || img.width;
-    off.height = img.naturalHeight || img.height;
+    off.width = frame.w;
+    off.height = frame.h;
     const octx = off.getContext("2d");
-    octx.drawImage(img, 0, 0);
+    octx.drawImage(
+      this.spriteImage,
+      frame.x,
+      frame.y,
+      frame.w,
+      frame.h,
+      0,
+      0,
+      frame.w,
+      frame.h
+    );
     octx.globalCompositeOperation = "source-in";
     octx.fillStyle = hex;
-    octx.fillRect(0, 0, off.width, off.height);
+    octx.fillRect(0, 0, frame.w, frame.h);
 
     this.tintCache.set(cacheKey, off);
     return off;
@@ -144,7 +151,7 @@ export class FigmadotsWatchFace {
   }
 
   render(date = new Date()) {
-    if (this.images.size === 0) return false;
+    if (!this.spriteImage) return false;
 
     const hour24 = date.getHours();
     const hour12 = hour24 % 12;

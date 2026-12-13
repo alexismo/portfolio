@@ -213,10 +213,10 @@ a.aboutLink:focus-visible {
   pointer-events: none;
   background: linear-gradient(
     90deg,
-    #000 0%,
-    rgb(0 0 0 / 0.94) 24%,
-    rgb(0 0 0 / 0.58) 40%,
-    rgb(0 0 0 / 0) 58%
+    #030303 0%,
+    rgb(3 3 3 / 0.94) 24%,
+    rgb(3 3 3 / 0.58) 40%,
+    rgb(3 3 3 / 0) 58%
   );
 }
 

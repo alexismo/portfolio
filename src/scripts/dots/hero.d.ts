@@ -1,7 +1,6 @@
 export interface HeroWatchOptions {
   glbUrl?: string;
-  dracoDecoderPath?: string;
-  drawableBase?: string;
+  spriteUrl?: string;
   themeId?: string;
   enableZoom?: boolean;
   fillRatio?: number;
