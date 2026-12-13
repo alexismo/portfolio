@@ -108,7 +108,6 @@ export async function mountHeroWatches(container, options = {}) {
   const {
     glbUrl = DEFAULT_GLB_URL,
     spriteUrl,
-    themeId = "6",
     enableZoom = true,
     fillRatio = 0.86,
     viewOffsetX = 0,
@@ -169,6 +168,10 @@ export async function mountHeroWatches(container, options = {}) {
   controls.dampingFactor = 0.06;
   controls.enablePan = false;
   controls.enableZoom = enableZoom;
+  controls.minAzimuthAngle = -Math.PI / 4;
+  controls.maxAzimuthAngle = Math.PI / 4;
+  controls.minPolarAngle = Math.PI * 0.32;
+  controls.maxPolarAngle = Math.PI * 0.68;
   controls.target.copy(defaultTarget);
   controls.update();
 
@@ -197,10 +200,7 @@ export async function mountHeroWatches(container, options = {}) {
     const face = new FigmadotsWatchFace({
       spriteUrl,
       style: spec.style,
-      themeId,
     });
-    face.setStyle(spec.style);
-    face.setTheme(themeId);
     const tex = new THREE.CanvasTexture(face.canvas);
     tex.flipY = false;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -366,13 +366,6 @@ export async function mountHeroWatches(container, options = {}) {
   updateCameraBounds(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
   resetView();
 
-  const setTheme = (newThemeId) => {
-    for (const face of watchFaces) {
-      face.setTheme(newThemeId);
-    }
-    updateClocks();
-  };
-
   const dispose = () => {
     disposed = true;
     cancelAnimationFrame(rafId);
@@ -411,7 +404,6 @@ export async function mountHeroWatches(container, options = {}) {
   return {
     resetView,
     dispose,
-    setTheme,
     controls,
     camera,
     scene,

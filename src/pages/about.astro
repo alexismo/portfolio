@@ -298,19 +298,49 @@ minmax(150px, 1fr))"
           <div class="typewheel-card">
             <div class="typewheel-info">
               <h3>Type Wheel<br />for<br />Pokémon</h3>
-              <a
-                class="typewheel-badge"
-                target="_blank"
-                rel="noreferrer"
-                href="https://play.google.com/store/apps/details?id=com.alexismorin.typewheel2"
-              >
-                <Image src={googlePlay} alt="Get it on Google Play" />
-              </a>
+              <div class="typewheel-badges">
+                <a
+                  class="typewheel-badge"
+                  target="_blank"
+                  rel="noreferrer"
+                  href="https://play.google.com/store/apps/details?id=com.alexismorin.typewheel2"
+                >
+                  <Image src={googlePlay} alt="Get it on Google Play" />
+                </a>
+                <a
+                  class="typewheel-badge typewheel-badge-web"
+                  target="_blank"
+                  rel="noreferrer"
+                  href="https://typewheel.alexismorin.com/"
+                >
+                  <svg
+                    class="badge-globe"
+                    viewBox="0 0 40 40"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.1"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <circle cx="20" cy="20" r="16" />
+                    <ellipse cx="20" cy="20" rx="8.2" ry="16" />
+                    <line x1="4" y1="20" x2="36" y2="20" />
+                    <path d="M6.44 11.5 Q20 14.2 33.56 11.5" />
+                    <path d="M6.44 28.5 Q20 25.8 33.56 28.5" />
+                  </svg>
+                  <span class="badge-text">
+                    <span class="badge-eyebrow">VIEW ON</span>
+                    <span class="badge-label">the web</span>
+                  </span>
+                </a>
+              </div>
             </div>
             <div class="typewheel-stage">
               <div class="typewheel-device">
                 <iframe
-                  src="https://typewheel.alexismorin.com"
+                  id="typewheel-iframe"
+                  data-src="https://typewheel.alexismorin.com"
                   title="Type Wheel for Pokémon interactive web app"
                   loading="lazy"
                 ></iframe>
@@ -330,6 +360,7 @@ minmax(150px, 1fr))"
               class="dots-overlay"
               alt=""
               role="presentation"
+              loading="lazy"
             />
             <a
               class="dots-badge"
@@ -373,41 +404,55 @@ minmax(150px, 1fr))"
     </section>
   </div>
   <script>
-    const container = document.getElementById("dots-watch-hero");
-    if (container) {
-      let mounted = false;
-      const start = async () => {
-        if (mounted) return;
-        mounted = true;
-        try {
-          const { mountHeroWatches } = await import("../scripts/dots/hero.js");
-          await mountHeroWatches(container, {
-            glbUrl: "/dots/pixel-watch-5-polished-silver.glb",
-            spriteUrl: "/dots/drawable-sprite.webp",
-            themeId: "6",
-            enableZoom: false,
-            fillRatio: 0.82,
-            viewOffsetX: 0.155,
-          });
-        } catch (err) {
-          console.error("Failed to mount Dots 3D scene:", err);
-        }
-      };
+    const dotsContainer = document.getElementById("dots-watch-hero");
+    const typewheelIframe = document.getElementById(
+      "typewheel-iframe",
+    ) as HTMLIFrameElement | null;
 
-      if ("IntersectionObserver" in window) {
+    let dotsMounted = false;
+    const mountDots = async () => {
+      if (dotsMounted || !dotsContainer) return;
+      dotsMounted = true;
+      try {
+        const { mountHeroWatches } = await import("../scripts/dots/hero.js");
+        await mountHeroWatches(dotsContainer, {
+          glbUrl: "/dots/pixel-watch-5-polished-silver.glb",
+          spriteUrl: "/dots/drawable-sprite.webp",
+          enableZoom: false,
+          fillRatio: 0.82,
+          viewOffsetX: 0.155,
+        });
+      } catch (err) {
+        console.error("Failed to mount Dots 3D scene:", err);
+      }
+    };
+
+    const loadTypewheel = () => {
+      if (!typewheelIframe || typewheelIframe.src) return;
+      const src = typewheelIframe.dataset.src;
+      if (src) typewheelIframe.src = src;
+    };
+
+    if ("IntersectionObserver" in window) {
+      const observeOnce = (el: Element | null, onIntersect: () => void) => {
+        if (!el) return;
         const observer = new IntersectionObserver(
           (entries) => {
             if (entries.some((entry) => entry.isIntersecting)) {
               observer.disconnect();
-              start();
+              onIntersect();
             }
           },
           { rootMargin: "250px" },
         );
-        observer.observe(container);
-      } else {
-        start();
-      }
+        observer.observe(el);
+      };
+
+      observeOnce(dotsContainer, mountDots);
+      observeOnce(typewheelIframe, loadTypewheel);
+    } else {
+      mountDots();
+      loadTypewheel();
     }
   </script>
 </Base>

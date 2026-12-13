@@ -1,7 +1,6 @@
 export interface HeroWatchOptions {
   glbUrl?: string;
   spriteUrl?: string;
-  themeId?: string;
   enableZoom?: boolean;
   fillRatio?: number;
   viewOffsetX?: number;
@@ -10,7 +9,6 @@ export interface HeroWatchOptions {
 export interface HeroWatchHandle {
   resetView: () => void;
   dispose: () => void;
-  setTheme: (themeId: string) => void;
 }
 
 export function mountHeroWatches(

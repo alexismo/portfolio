@@ -2,15 +2,7 @@ import SPRITE_MAP from "./drawable-sprite.json";
 
 const DEFAULT_SPRITE_URL = "/dots/drawable-sprite.webp";
 
-export const THEMES = [
-  { id: "0", name: "Mono", colors: ["#FFFFFF", "#FFFFFF", "#FFFFFF"] },
-  { id: "6", name: "Mono lite", colors: ["#8c979c", "#9cafb8", "#616c71"] },
-  { id: "1", name: "Toxic", colors: ["#56A902", "#75D701", "#56A902"] },
-  { id: "2", name: "Unicorn", colors: ["#58C9B9", "#D1B6E1", "#9055A2"] },
-  { id: "3", name: "Cappuccino", colors: ["#D09E88", "#9B8281", "#534847"] },
-  { id: "4", name: "Sunset", colors: ["#f6ea8c", "#c03546", "#f26d5b"] },
-  { id: "5", name: "Icy", colors: ["#00dffc", "#008c9e", "#005f6b"] },
-];
+const MONO_LITE_COLORS = ["#8c979c", "#9cafb8", "#616c71"];
 
 export const STYLES = [
   { id: "minimal", label: "Minimal" },
@@ -73,7 +65,6 @@ export class FigmadotsWatchFace {
       spriteUrl = DEFAULT_SPRITE_URL,
       spriteMap = SPRITE_MAP,
       style = "minimal",
-      themeId = "4",
     } = options;
 
     this.spriteUrl = spriteUrl;
@@ -86,7 +77,6 @@ export class FigmadotsWatchFace {
 
     this.tintCache = new Map();
     this.style = STYLES.some((s) => s.id === style) ? style : "minimal";
-    this.theme = THEMES.find((t) => t.id === themeId) || THEMES[0];
     this.lastRenderKey = null;
   }
 
@@ -101,17 +91,8 @@ export class FigmadotsWatchFace {
     }
   }
 
-  setTheme(themeId) {
-    const found = THEMES.find((t) => t.id === themeId);
-    if (found && this.theme.id !== found.id) {
-      this.theme = found;
-      this.lastRenderKey = null;
-    }
-  }
-
   getTinted(name, hex) {
-    const cacheKey = `${name}:${hex}`;
-    const cached = this.tintCache.get(cacheKey);
+    const cached = this.tintCache.get(name);
     if (cached) return cached;
 
     const frame = this.spriteMap[name];
@@ -136,7 +117,7 @@ export class FigmadotsWatchFace {
     octx.fillStyle = hex;
     octx.fillRect(0, 0, frame.w, frame.h);
 
-    this.tintCache.set(cacheKey, off);
+    this.tintCache.set(name, off);
     return off;
   }
 
@@ -156,14 +137,14 @@ export class FigmadotsWatchFace {
     const hour24 = date.getHours();
     const hour12 = hour24 % 12;
     const minute = date.getMinutes();
-    const renderKey = `${this.style}:${this.theme.id}:${hour24}:${minute}`;
+    const renderKey = `${this.style}:${hour24}:${minute}`;
     if (renderKey === this.lastRenderKey) {
       return false;
     }
     this.lastRenderKey = renderKey;
 
     const ctx = this.ctx;
-    const [c0, c1, c2] = this.theme.colors;
+    const [c0, c1, c2] = MONO_LITE_COLORS;
 
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);

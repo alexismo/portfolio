@@ -112,26 +112,33 @@ a.aboutLink:focus-visible {
   justify-content: space-between;
   align-items: center;
   text-align: center;
-  padding: 16cqi 2cqi 5.5cqi 4cqi;
+  padding: 9.5cqi 2cqi 5.5cqi 4cqi;
 }
 
 .typewheel-info h3 {
   margin: 0;
   color: var(--white);
-  font-size: 7.8cqi;
+  font-size: 7.4cqi;
   font-variation-settings: var(--ff-semi);
-  line-height: 1.15;
+  line-height: 1.12;
   white-space: nowrap;
   text-align: center;
   text-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
 }
 
+.typewheel-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.8cqi;
+}
+
 .typewheel-badge,
 .dots-badge {
   display: block;
-  width: 37cqi;
+  width: 35cqi;
   max-width: 100%;
-  border-radius: 1.4cqi;
+  border-radius: 1.3cqi;
   transition: scale 150ms ease;
 
   &:hover,
@@ -150,27 +157,74 @@ a.aboutLink:focus-visible {
   }
 }
 
+.typewheel-badge-web {
+  display: flex;
+  align-items: center;
+  gap: 2.2cqi;
+  aspect-ratio: 238.96 / 70.87;
+  padding: 0 2.4cqi;
+  background-color: #000;
+  border: max(1px, 0.22cqi) solid #a6a6a6;
+  color: var(--white);
+  text-decoration: none;
+
+  &:hover,
+  &:focus-visible {
+    color: var(--white);
+    text-decoration: none;
+  }
+
+  .badge-globe {
+    width: 6.4cqi;
+    height: 6.4cqi;
+    flex-shrink: 0;
+    color: var(--white);
+  }
+
+  .badge-text {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    text-align: left;
+    line-height: 1;
+    gap: 0.45cqi;
+  }
+
+  .badge-eyebrow {
+    font-size: 1.9cqi;
+    font-variation-settings: var(--ff-reg);
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .badge-label {
+    font-size: 4.35cqi;
+    font-variation-settings: var(--ff-semi);
+    letter-spacing: -0.01em;
+  }
+}
+
 .typewheel-stage {
   position: relative;
   display: grid;
   place-items: center;
-  perspective: 140cqi;
+  perspective: 120cqi;
 }
 
 .typewheel-device {
   position: relative;
-  width: 28.5cqi;
-  aspect-ratio: 375 / 800;
-  border-radius: 1.2cqi;
+  width: 30.7cqi;
+  aspect-ratio: 375 / 725;
+  border-radius: 0.35cqi;
   overflow: hidden;
   isolation: isolate;
-  clip-path: inset(0 round 1.2cqi);
-  translate: -2cqi -1cqi;
-  transform: rotateZ(-19deg) rotateX(12deg) rotateY(-8deg);
+  clip-path: inset(0 round 0.35cqi);
+  translate: -4.7cqi -4.2cqi;
+  transform: rotateX(18deg) rotateY(10deg) rotateZ(-22deg);
   box-shadow:
-    0 2.8cqi 4.2cqi rgb(0 0 0 / 0.65),
-    0 0.8cqi 1.5cqi rgb(0 0 0 / 0.45),
-    0 0 0 1px rgb(255 255 255 / 0.12);
+    0 3.5cqi 5cqi rgb(0 0 0 / 0.72),
+    0 1cqi 2cqi rgb(0 0 0 / 0.48),
+    0 0 0 1px rgb(255 255 255 / 0.08);
 }
 
 .typewheel-device iframe {
@@ -178,11 +232,11 @@ a.aboutLink:focus-visible {
   top: 0;
   left: 0;
   width: 375px;
-  height: 800px;
+  height: 725px;
   border: 0;
   transform-origin: top left;
-  transform: scale(0.36);
-  transform: scale(tan(atan2(28.5cqi, 375px)));
+  transform: scale(0.39);
+  transform: scale(tan(atan2(30.7cqi, 375px)));
 }
 
 .dots-card {
