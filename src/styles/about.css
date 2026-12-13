@@ -126,7 +126,8 @@ a.aboutLink:focus-visible {
   text-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
 }
 
-.typewheel-badge {
+.typewheel-badge,
+.dots-badge {
   display: block;
   width: 37cqi;
   max-width: 100%;
@@ -182,4 +183,57 @@ a.aboutLink:focus-visible {
   transform-origin: top left;
   transform: scale(0.36);
   transform: scale(tan(atan2(28.5cqi, 375px)));
+}
+
+.dots-card {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 667 / 500;
+  overflow: clip;
+  container-type: inline-size;
+  container-name: dots-card;
+  background: radial-gradient(
+    ellipse 75% 75% at 68% 35%,
+    #2f2f2f 0%,
+    #1a1a1a 50%,
+    #060606 100%
+  );
+}
+
+.dots-scene {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+}
+
+.dots-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    #000 0%,
+    rgb(0 0 0 / 0.94) 24%,
+    rgb(0 0 0 / 0.58) 40%,
+    rgb(0 0 0 / 0) 58%
+  );
+}
+
+.dots-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.dots-badge {
+  position: absolute;
+  z-index: 4;
+  inset-block-end: 5.5cqi;
+  inset-inline-start: 50%;
+  translate: -50% 0;
 }

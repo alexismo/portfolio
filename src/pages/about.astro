@@ -26,7 +26,7 @@ import meta from "../images/about/meta.svg";
 import ubisoft from "../images/about/ubisoft.svg";
 import milano from "../images/about/milano@2x.jpg";
 import googlePlay from "../images/googlePlay.svg";
-import dotsPortfolio from "../images/projects/side/dots_portfolio.jpg";
+import dotsName from "../images/about/side/dots-name.webp";
 import wechatUIKit from "../images/projects/side/wechat-ui-kit.jpg";
 import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badges.png";
 ---
@@ -317,17 +317,29 @@ minmax(150px, 1fr))"
               </div>
             </div>
           </div>
-          <a
-            target="_blank"
-            rel="noreferrer"
-            href="https://play.google.com/store/apps/details?id=com.alexismorin.dotswatchface"
-          >
+          <div class="dots-card">
+            <h3 class="visually-hidden">Dots smartwatch face</h3>
+            <div
+              class="dots-scene"
+              id="dots-watch-hero"
+              aria-label="Interactive 3D preview of the Dots smartwatch face on three Pixel Watches"
+            ></div>
+            <div class="dots-scrim" aria-hidden="true"></div>
             <Image
-              src={dotsPortfolio}
-              style="width: 100%; height: auto;"
-              alt="Dots smartwatch face. A smartwatch shows a clock made entirely of dots. A badge reads Get it on Google play."
+              src={dotsName}
+              class="dots-overlay"
+              alt=""
+              role="presentation"
             />
-          </a>
+            <a
+              class="dots-badge"
+              target="_blank"
+              rel="noreferrer"
+              href="https://play.google.com/store/apps/details?id=com.alexismorin.dotswatchface"
+            >
+              <Image src={googlePlay} alt="Get it on Google Play" />
+            </a>
+          </div>
         </div>
         <p>
           I have also produced Open Source packs of graphical assets for other
@@ -360,4 +372,42 @@ minmax(150px, 1fr))"
       </div>
     </section>
   </div>
+  <script>
+    const container = document.getElementById("dots-watch-hero");
+    if (container) {
+      let mounted = false;
+      const start = async () => {
+        if (mounted) return;
+        mounted = true;
+        try {
+          const { mountHeroWatches } = await import("../scripts/dots/hero.js");
+          await mountHeroWatches(container, {
+            glbUrl: "/dots/pixel-watch-5-polished-silver.glb",
+            drawableBase: "/dots/drawable/",
+            themeId: "6",
+            enableZoom: false,
+            fillRatio: 0.82,
+            viewOffsetX: 0.155,
+          });
+        } catch (err) {
+          console.error("Failed to mount Dots 3D scene:", err);
+        }
+      };
+
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              observer.disconnect();
+              start();
+            }
+          },
+          { rootMargin: "250px" },
+        );
+        observer.observe(container);
+      } else {
+        start();
+      }
+    }
+  </script>
 </Base>
