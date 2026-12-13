@@ -1,6 +1,9 @@
 import SPRITE_MAP from "./drawable-sprite.json";
 
 const DEFAULT_SPRITE_URL = "/dots/drawable-sprite.webp";
+const CANVAS_SIZE = 512;
+const BASE_SIZE = 450;
+const CANVAS_SCALE = CANVAS_SIZE / BASE_SIZE;
 
 const MONO_LITE_COLORS = ["#8c979c", "#9cafb8", "#616c71"];
 
@@ -37,6 +40,7 @@ const DIGIT_UNITS_MAP = [
 ];
 
 const spriteLoadCache = new Map();
+const sharedTintCache = new Map();
 
 function loadImage(src) {
   return new Promise((resolve, reject) => {
@@ -71,11 +75,10 @@ export class FigmadotsWatchFace {
     this.spriteMap = spriteMap;
     this.spriteImage = null;
     this.canvas = document.createElement("canvas");
-    this.canvas.width = 900;
-    this.canvas.height = 900;
+    this.canvas.width = CANVAS_SIZE;
+    this.canvas.height = CANVAS_SIZE;
     this.ctx = this.canvas.getContext("2d");
 
-    this.tintCache = new Map();
     this.style = STYLES.some((s) => s.id === style) ? style : "minimal";
     this.lastRenderKey = null;
   }
@@ -92,7 +95,7 @@ export class FigmadotsWatchFace {
   }
 
   getTinted(name, hex) {
-    const cached = this.tintCache.get(name);
+    const cached = sharedTintCache.get(name);
     if (cached) return cached;
 
     const frame = this.spriteMap[name];
@@ -117,7 +120,7 @@ export class FigmadotsWatchFace {
     octx.fillStyle = hex;
     octx.fillRect(0, 0, frame.w, frame.h);
 
-    this.tintCache.set(name, off);
+    sharedTintCache.set(name, off);
     return off;
   }
 
@@ -149,8 +152,8 @@ export class FigmadotsWatchFace {
     ctx.save();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = "#000000";
-    ctx.fillRect(0, 0, 900, 900);
-    ctx.scale(2, 2);
+    ctx.fillRect(0, 0, CANVAS_SIZE, CANVAS_SIZE);
+    ctx.scale(CANVAS_SCALE, CANVAS_SCALE);
 
     // Outer 60-dot minute track (always present in watchface.xml)
     const minTrack = this.getTinted("minutes_track", c1);

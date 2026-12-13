@@ -163,7 +163,7 @@ a.aboutLink:focus-visible {
   align-items: center;
   gap: 2.2cqi;
   aspect-ratio: 238.96 / 70.87;
-  padding: 0 2.4cqi;
+  padding: 0 1.8cqi;
   background-color: #000;
   border: max(1px, 0.22cqi) solid #a6a6a6;
   color: var(--white);
@@ -176,8 +176,8 @@ a.aboutLink:focus-visible {
   }
 
   .badge-globe {
-    width: 6.4cqi;
-    height: 6.4cqi;
+    width: 7.9cqi;
+    height: 7.9cqi;
     flex-shrink: 0;
     color: var(--white);
   }
@@ -192,7 +192,7 @@ a.aboutLink:focus-visible {
   }
 
   .badge-eyebrow {
-    font-size: 1.9cqi;
+    font-size: 2.3cqi;
     font-variation-settings: var(--ff-reg);
     letter-spacing: 0.06em;
     text-transform: uppercase;
@@ -219,7 +219,6 @@ a.aboutLink:focus-visible {
   border-radius: 0.35cqi;
   overflow: hidden;
   isolation: isolate;
-  clip-path: inset(0 round 0.35cqi);
   translate: -4.7cqi -4.2cqi;
   transform: rotateX(18deg) rotateY(10deg) rotateZ(-22deg);
   box-shadow:
@@ -236,8 +235,7 @@ a.aboutLink:focus-visible {
   height: 725px;
   border: 0;
   transform-origin: top left;
-  transform: scale(0.39);
-  transform: scale(tan(atan2(30.7cqi, 375px)));
+  transform: scale(var(--tw-scale, 0.39));
 }
 
 .dots-card {
@@ -248,12 +246,10 @@ a.aboutLink:focus-visible {
   overflow: clip;
   container-type: inline-size;
   container-name: dots-card;
-  background: radial-gradient(
-    ellipse 75% 75% at 68% 35%,
-    #2f2f2f 0%,
-    #1a1a1a 50%,
-    #060606 100%
-  );
+  background: radial-gradient(ellipse 75% 75% at 68% 35%,
+      #2f2f2f 0%,
+      #1a1a1a 50%,
+      #060606 100%);
 }
 
 .dots-scene {
@@ -267,13 +263,11 @@ a.aboutLink:focus-visible {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    #030303 0%,
-    rgb(3 3 3 / 0.94) 24%,
-    rgb(3 3 3 / 0.58) 40%,
-    rgb(3 3 3 / 0) 58%
-  );
+  background: linear-gradient(90deg,
+      #030303 0%,
+      rgb(3 3 3 / 0.94) 24%,
+      rgb(3 3 3 / 0.58) 40%,
+      rgb(3 3 3 / 0) 58%);
 }
 
 .dots-overlay {

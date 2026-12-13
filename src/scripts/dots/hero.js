@@ -7,6 +7,15 @@ import { FigmadotsWatchFace } from "./watchface.js";
 
 const DEFAULT_GLB_URL = "/dots/pixel-watch-5-polished-silver.glb";
 
+const yieldToMain = () =>
+  new Promise((resolve) => {
+    if (typeof requestIdleCallback === "function") {
+      requestIdleCallback(() => resolve(), { timeout: 120 });
+    } else {
+      requestAnimationFrame(() => resolve());
+    }
+  });
+
 // Exact Matte Black / Obsidian PBR material tuning matching the Play Store hero renders
 const MATTE_BLACK_MATERIALS = {
   PW5_Silver_Case: { hex: "#141517", metalness: 0.85, roughness: 0.32, envMapIntensity: 0.65 },
@@ -36,7 +45,7 @@ const MATTE_BLACK_MATERIALS = {
     roughness: 0.015,
     clearcoat: 1.0,
     clearcoatRoughness: 0.01,
-    envMapIntensity: 0.85,
+    envMapIntensity: 0.32,
   },
   PW5_Sensor_Glass: {
     hex: "#08090B",
@@ -113,6 +122,36 @@ export async function mountHeroWatches(container, options = {}) {
     viewOffsetX = 0,
   } = options;
 
+  let disposed = false;
+
+  // Stage 1: Fetch network assets before creating WebGL resources
+  const watchFaces = TRIO_SPECS.map(
+    (spec) =>
+      new FigmadotsWatchFace({
+        spriteUrl,
+        style: spec.style,
+      })
+  );
+
+  const spritePromise = Promise.all(watchFaces.map((f) => f.loadAssets()));
+  const glbBufferPromise = fetch(glbUrl).then((res) => {
+    if (!res.ok) {
+      throw new Error(`Failed to fetch watch GLB (${res.status})`);
+    }
+    return res.arrayBuffer();
+  });
+
+  const [, glbBuffer] = await Promise.all([
+    spritePromise,
+    glbBufferPromise,
+    MeshoptDecoder.ready,
+  ]);
+  if (disposed) return null;
+
+  // Stage 2: Create renderer, camera, and clamped OrbitControls with pan-y touch scroll
+  await yieldToMain();
+  if (disposed) return null;
+
   const renderer = new THREE.WebGLRenderer({
     antialias: true,
     alpha: true,
@@ -128,17 +167,13 @@ export async function mountHeroWatches(container, options = {}) {
   renderer.domElement.style.width = "100%";
   renderer.domElement.style.height = "100%";
   renderer.domElement.style.background = "transparent";
-  renderer.domElement.style.touchAction = "none";
+  renderer.domElement.style.opacity = "0";
+  renderer.domElement.style.transition = "opacity 240ms ease";
   container.style.cursor = "grab";
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
   scene.background = null;
-
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-  scene.environment = envTex;
-  scene.environmentIntensity = 0.9;
 
   const keyLight = new THREE.DirectionalLight(0xfffcf8, 1.4);
   keyLight.position.set(-1.6, 2.3, 2.2);
@@ -168,13 +203,60 @@ export async function mountHeroWatches(container, options = {}) {
   controls.dampingFactor = 0.06;
   controls.enablePan = false;
   controls.enableZoom = enableZoom;
+  controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: null };
   controls.minAzimuthAngle = -Math.PI / 4;
   controls.maxAzimuthAngle = Math.PI / 4;
-  controls.minPolarAngle = Math.PI * 0.32;
-  controls.maxPolarAngle = Math.PI * 0.68;
+  controls.minPolarAngle = Math.PI * 0.36;
+  controls.maxPolarAngle = Math.PI * 0.5;
   controls.target.copy(defaultTarget);
   controls.update();
 
+  // OrbitControls sets touchAction = "none" in connect(); override to pan-y so vertical mobile scroll works natively.
+  renderer.domElement.style.touchAction = "pan-y";
+
+  let rafId = 0;
+  let clockTimer = 0;
+  let isDragging = false;
+  let isRendering = false;
+  let sceneReady = false;
+  let settleFrames = 0;
+  const lastCamPos = new THREE.Vector3().copy(camera.position);
+
+  const renderFrame = () => {
+    rafId = 0;
+    if (disposed) return;
+
+    isRendering = true;
+    controls.update();
+    renderer.render(scene, camera);
+    isRendering = false;
+
+    const moved = camera.position.distanceToSquared(lastCamPos) > 1e-10;
+    lastCamPos.copy(camera.position);
+
+    if (isDragging || moved) {
+      settleFrames = 0;
+      rafId = requestAnimationFrame(renderFrame);
+    } else if (settleFrames < 4) {
+      settleFrames++;
+      rafId = requestAnimationFrame(renderFrame);
+    }
+  };
+
+  const requestRender = () => {
+    if (disposed || rafId || isRendering || !sceneReady) return;
+    settleFrames = 0;
+    rafId = requestAnimationFrame(renderFrame);
+  };
+
+  const onControlStart = () => {
+    isDragging = true;
+    requestRender();
+  };
+  const onControlEnd = () => {
+    isDragging = false;
+    requestRender();
+  };
   const onPointerDown = () => {
     container.style.cursor = "grabbing";
   };
@@ -182,25 +264,52 @@ export async function mountHeroWatches(container, options = {}) {
     container.style.cursor = "grab";
   };
   const resetView = () => {
-    camera.position.copy(defaultCamPos);
-    controls.target.copy(defaultTarget);
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+    const prevDamping = controls.enableDamping;
+    controls.enableDamping = false;
     controls.update();
+    controls.target.copy(defaultTarget);
+    camera.position.copy(defaultCamPos);
+    controls.update();
+    controls.enableDamping = prevDamping;
+    if (sceneReady) {
+      isRendering = true;
+      renderer.render(scene, camera);
+      isRendering = false;
+    }
+    lastCamPos.copy(camera.position);
   };
 
+  controls.addEventListener("start", onControlStart);
+  controls.addEventListener("change", requestRender);
+  controls.addEventListener("end", onControlEnd);
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
   renderer.domElement.addEventListener("dblclick", resetView);
 
-  const watchFaces = [];
+  // Stage 3: Bake PMREM environment map and dispose temporary RoomEnvironment immediately
+  await yieldToMain();
+  if (disposed) return null;
+
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const roomEnv = new RoomEnvironment();
+  const envTex = pmrem.fromScene(roomEnv, 0.04).texture;
+  roomEnv.dispose();
+  pmrem.dispose();
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.9;
+
+  // Stage 4: Create screen textures/materials and draw initial watchface frames
+  await yieldToMain();
+  if (disposed) return null;
+
   const screenTextures = [];
   const screenMaterials = [];
   const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
 
-  for (const spec of TRIO_SPECS) {
-    const face = new FigmadotsWatchFace({
-      spriteUrl,
-      style: spec.style,
-    });
+  for (const face of watchFaces) {
     const tex = new THREE.CanvasTexture(face.canvas);
     tex.flipY = false;
     tex.colorSpace = THREE.SRGBColorSpace;
@@ -210,29 +319,31 @@ export async function mountHeroWatches(container, options = {}) {
 
     const mat = new THREE.MeshPhysicalMaterial({
       color: 0x000000,
-      roughness: 0.015,
+      roughness: 0.03,
       metalness: 0.0,
       ior: 1.52,
-      clearcoat: 0.65,
-      clearcoatRoughness: 0.01,
-      envMapIntensity: 0.45,
+      clearcoat: 0.15,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 0.12,
       emissive: 0xffffff,
       emissiveMap: tex,
       emissiveIntensity: 1.55,
     });
 
-    watchFaces.push(face);
     screenTextures.push(tex);
     screenMaterials.push(mat);
   }
 
   const updateClocks = () => {
     const now = new Date();
+    let changed = false;
     for (let i = 0; i < watchFaces.length; i++) {
       if (watchFaces[i].render(now)) {
         screenTextures[i].needsUpdate = true;
+        changed = true;
       }
     }
+    if (changed) requestRender();
   };
 
   let sampledPoints = [];
@@ -283,6 +394,8 @@ export async function mountHeroWatches(container, options = {}) {
     updateCameraBounds(width, height);
     if (prevDist > 0 && Math.abs(camera.position.distanceTo(defaultTarget) - prevDist) < 1e-4) {
       resetView();
+    } else {
+      requestRender();
     }
   };
 
@@ -290,31 +403,18 @@ export async function mountHeroWatches(container, options = {}) {
   resizeObs.observe(container);
   resize();
 
-  let rafId = 0;
-  let clockTimer = 0;
-  let disposed = false;
+  updateClocks();
+
+  // Stage 5: Parse pre-fetched Meshopt GLB buffer and build trio
+  await yieldToMain();
+  if (disposed) return null;
+
   const trioGroup = new THREE.Group();
   trioGroup.name = "Hero_Trio";
 
-  const animate = () => {
-    if (disposed) return;
-    rafId = requestAnimationFrame(animate);
-    controls.update();
-    renderer.render(scene, camera);
-  };
-  animate();
-
-  // Load assets and build the 3-watch trio
-  await Promise.all(watchFaces.map((f) => f.loadAssets()));
-  if (disposed) return null;
-
-  updateClocks();
-  clockTimer = window.setInterval(updateClocks, 500);
-
-  await MeshoptDecoder.ready;
   const loader = new GLTFLoader();
   loader.setMeshoptDecoder(MeshoptDecoder);
-  const gltf = await loader.loadAsync(glbUrl);
+  const gltf = await loader.parseAsync(glbBuffer, "");
   if (disposed) return null;
 
   const template = gltf.scene;
@@ -350,13 +450,12 @@ export async function mountHeroWatches(container, options = {}) {
   trioGroup.position.sub(trioCenter);
   trioGroup.updateMatrixWorld(true);
 
-  // Sample actual mesh vertices in world space for exact framing at any container aspect ratio
   sampledPoints = [];
   const tmpV = new THREE.Vector3();
   trioGroup.traverse((obj) => {
     if (!obj.isMesh || !obj.geometry?.attributes?.position) return;
     const posAttr = obj.geometry.attributes.position;
-    const step = Math.max(1, Math.floor(posAttr.count / 1200));
+    const step = Math.max(1, Math.floor(posAttr.count / 400));
     for (let vi = 0; vi < posAttr.count; vi += step) {
       tmpV.fromBufferAttribute(posAttr, vi).applyMatrix4(obj.matrixWorld);
       sampledPoints.push(tmpV.clone());
@@ -366,13 +465,35 @@ export async function mountHeroWatches(container, options = {}) {
   updateCameraBounds(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight));
   resetView();
 
+  // Stage 6: Pre-compile PBR/clearcoat shaders off the main thread before first render
+  await yieldToMain();
+  if (disposed) return null;
+
+  await renderer.compileAsync(scene, camera);
+  if (disposed) return null;
+
+  // Stage 7: Render initial frame, fade in canvas, and start 1s clock check
+  sceneReady = true;
+  isRendering = true;
+  controls.update();
+  renderer.render(scene, camera);
+  isRendering = false;
+  lastCamPos.copy(camera.position);
+  renderer.domElement.style.opacity = "1";
+
+  clockTimer = window.setInterval(updateClocks, 1000);
+
   const dispose = () => {
     disposed = true;
     cancelAnimationFrame(rafId);
     clearInterval(clockTimer);
     resizeObs.disconnect();
+    controls.removeEventListener("start", onControlStart);
+    controls.removeEventListener("change", requestRender);
+    controls.removeEventListener("end", onControlEnd);
     renderer.domElement.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
     renderer.domElement.removeEventListener("dblclick", resetView);
     controls.dispose();
 
@@ -394,7 +515,6 @@ export async function mountHeroWatches(container, options = {}) {
     });
     for (const tex of screenTextures) tex.dispose();
     envTex.dispose();
-    pmrem.dispose();
     renderer.dispose();
     if (renderer.domElement.parentNode === container) {
       container.removeChild(renderer.domElement);
