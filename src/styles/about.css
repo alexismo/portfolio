@@ -94,6 +94,7 @@ a.aboutLink:focus-visible {
 
 .typewheel-card {
   position: relative;
+  isolation: isolate;
   width: 100%;
   aspect-ratio: 667 / 500;
   overflow: clip;
@@ -241,6 +242,7 @@ a.aboutLink:focus-visible {
 
 .dots-card {
   position: relative;
+  isolation: isolate;
   width: 100%;
   aspect-ratio: 667 / 500;
   overflow: clip;
