@@ -346,12 +346,26 @@ minmax(150px, 1fr))"
                     class="badge-globe"
                     viewBox="0 0 40 40"
                     fill="none"
-                    stroke="currentColor"
+                    stroke="url(#badge-globe-grad)"
                     stroke-width="2.1"
                     stroke-linecap="round"
                     stroke-linejoin="round"
                     aria-hidden="true"
                   >
+                    <defs>
+                      <linearGradient
+                        id="badge-globe-grad"
+                        gradientUnits="userSpaceOnUse"
+                        x1="4"
+                        y1="36"
+                        x2="36"
+                        y2="4"
+                      >
+                        <stop offset="0%" stop-color="#60a5fa" />
+                        <stop offset="50%" stop-color="#bae6fd" />
+                        <stop offset="100%" stop-color="#ffffff" />
+                      </linearGradient>
+                    </defs>
                     <circle cx="20" cy="20" r="16" />
                     <ellipse cx="20" cy="20" rx="8.2" ry="16" />
                     <line x1="4" y1="20" x2="36" y2="20" />
