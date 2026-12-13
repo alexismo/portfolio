@@ -161,9 +161,9 @@ a.aboutLink:focus-visible {
 .typewheel-badge-web {
   display: flex;
   align-items: center;
-  gap: 2.2cqi;
+  gap: 1.8cqi;
   aspect-ratio: 238.96 / 70.87;
-  padding: 0 1.8cqi;
+  padding: 0 1.6cqi;
   background-color: #000;
   border: max(1px, 0.22cqi) solid #a6a6a6;
   color: var(--white);
