@@ -1,0 +1,170 @@
+---
+import V1 from "./__arena__/v1.astro";
+import V2 from "./__arena__/v2.astro";
+import V3 from "./__arena__/v3.astro";
+import V4 from "./__arena__/v4.astro";
+import V5 from "./__arena__/v5.astro";
+import V6 from "./__arena__/v6.astro";
+import V7 from "./__arena__/v7.astro";
+
+const variantCount = 7;
+const labels = ["Current", ...Array.from({ length: variantCount }, (_, i) => `${i + 1}`)];
+---
+
+<div class="design-arena" data-design-arena>
+  <div class="design-arena-bar-wrap">
+    <div class="design-arena-bar" role="tablist" aria-label="Design arena prototype selector">
+      <span class="design-arena-label">Prototype</span>
+      {labels.map((label, i) => {
+        const idx = i - 1;
+        return (
+          <button
+            type="button"
+            class="design-arena-btn"
+            data-arena-select={idx}
+            aria-pressed={idx === -1 ? "true" : "false"}
+            aria-selected={idx === -1 ? "true" : "false"}
+            role="tab"
+          >
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  </div>
+
+  <div class="design-arena-panels">
+    <div data-arena-panel="-1">
+      <slot name="current" />
+    </div>
+    <div data-arena-panel="0" hidden><V1 /></div>
+    <div data-arena-panel="1" hidden><V2 /></div>
+    <div data-arena-panel="2" hidden><V3 /></div>
+    <div data-arena-panel="3" hidden><V4 /></div>
+    <div data-arena-panel="4" hidden><V5 /></div>
+    <div data-arena-panel="5" hidden><V6 /></div>
+    <div data-arena-panel="6" hidden><V7 /></div>
+  </div>
+</div>
+
+<style>
+  .design-arena {
+    width: 100%;
+  }
+
+  .design-arena-bar-wrap {
+    width: 100%;
+    background-color: #0e0e12;
+    border-top: 1px solid rgb(255 255 255 / 0.08);
+    border-bottom: 1px solid rgb(255 255 255 / 0.08);
+  }
+
+  .design-arena-bar {
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 1rem var(--pi);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    font-family: var(--ff);
+    font-size: 1.2rem;
+    line-height: 1;
+  }
+
+  .design-arena-label {
+    color: rgb(255 255 255 / 0.55);
+    padding-right: 0.8rem;
+    font-variation-settings: var(--ff-reg);
+  }
+
+  .design-arena-btn {
+    appearance: none;
+    border: 1px solid transparent;
+    background: transparent;
+    color: rgb(255 255 255 / 0.65);
+    font-family: inherit;
+    font-size: 1.2rem;
+    font-variation-settings: var(--ff-reg);
+    padding: 0.5rem 0.9rem;
+    border-radius: 0.5rem;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+
+  .design-arena-btn:hover {
+    color: #fff;
+    background: rgb(255 255 255 / 0.08);
+  }
+
+  .design-arena-btn:focus-visible {
+    outline: 2px solid var(--links);
+    outline-offset: 2px;
+  }
+
+  .design-arena-btn[aria-pressed="true"] {
+    background: rgb(255 255 255 / 0.14);
+    border-color: rgb(255 255 255 / 0.22);
+    color: #fff;
+    font-variation-settings: var(--ff-semi);
+  }
+</style>
+
+<script>
+  const root = document.querySelector<HTMLElement>("[data-design-arena]");
+  if (root) {
+    const buttons = Array.from(
+      root.querySelectorAll<HTMLButtonElement>("[data-arena-select]"),
+    );
+    const panels = Array.from(
+      root.querySelectorAll<HTMLElement>("[data-arena-panel]"),
+    );
+
+    const validIndices = new Set(
+      panels.map((p) => Number(p.dataset.arenaPanel)),
+    );
+
+    const selectVariant = (index: number, updateUrl = true) => {
+      if (!validIndices.has(index)) index = -1;
+
+      for (const btn of buttons) {
+        const isActive = Number(btn.dataset.arenaSelect) === index;
+        btn.setAttribute("aria-pressed", String(isActive));
+        btn.setAttribute("aria-selected", String(isActive));
+      }
+
+      for (const panel of panels) {
+        const isActive = Number(panel.dataset.arenaPanel) === index;
+        panel.hidden = !isActive;
+      }
+
+      if (updateUrl) {
+        const url = new URL(window.location.href);
+        if (index < 0) {
+          url.searchParams.delete("arena");
+        } else {
+          url.searchParams.set("arena", String(index + 1));
+        }
+        window.history.replaceState({}, "", url);
+      }
+
+      document.dispatchEvent(
+        new CustomEvent("arena:change", { detail: { index } }),
+      );
+    };
+
+    for (const btn of buttons) {
+      btn.addEventListener("click", () => {
+        selectVariant(Number(btn.dataset.arenaSelect));
+      });
+    }
+
+    const param = new URLSearchParams(window.location.search).get("arena");
+    if (param !== null) {
+      const parsed = Number.parseInt(param, 10);
+      if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 7) {
+        selectVariant(parsed - 1, false);
+      }
+    }
+  }
+</script>

@@ -1,0 +1,217 @@
+---
+import { Image } from "astro:assets";
+import { BRANDS } from "./brands";
+---
+
+<div class="v6-band" data-arena-v="6">
+  <section class="v6-vessel" aria-labelledby="v6-heading">
+    <h2 id="v6-heading" class="v6-heading">Companies I've worked with</h2>
+
+    <ul class="v6-grid" role="list">
+      {
+        BRANDS.map((brand) => (
+          <li class="v6-cell">
+            <Image
+              src={brand.logo}
+              alt={brand.name}
+              class="v6-logo"
+              data-kind={brand.kind}
+              style={`--s: ${brand.scale}`}
+              loading="eager"
+              decoding="async"
+            />
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</div>
+
+<style>
+  .v6-band {
+    --v6-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    width: 100%;
+    background: transparent;
+    padding-block: 6.4rem;
+    padding-inline: var(--pi);
+    box-sizing: border-box;
+  }
+
+  .v6-vessel {
+    width: 100%;
+    max-width: 960px;
+    margin: 0 auto;
+    padding: 3.6rem 4rem;
+    background: #14141a;
+    border-radius: 12px;
+    border: 1px solid var(--border-card);
+    box-shadow:
+      inset 0 1px 0 rgb(255 255 255 / 0.07),
+      0 24px 60px rgb(0 0 0 / 0.35);
+    overflow: hidden;
+    box-sizing: border-box;
+  }
+
+  .v6-heading {
+    margin: 0 0 2.4rem;
+    padding: 0;
+    text-align: left;
+    font-family: var(--ff);
+    font-variation-settings: var(--ff-semi);
+    font-size: clamp(2.1rem, 2.6vw, 2.5rem);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: rgb(255 255 255 / 0.92);
+  }
+
+  .v6-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 0.8rem;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .v6-cell {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 11 / 9;
+    padding: clamp(0.85rem, 1.2vw, 1.2rem);
+    background: rgb(255 255 255 / 0.025);
+    border: 1px solid rgb(255 255 255 / 0.06);
+    border-radius: 12px;
+    box-sizing: border-box;
+    overflow: hidden;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      background-color 220ms var(--v6-ease),
+      border-color 220ms var(--v6-ease),
+      box-shadow 220ms var(--v6-ease),
+      transform 140ms var(--v6-ease);
+  }
+
+  .v6-logo {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: 7.8rem;
+    max-height: 7.8rem;
+    object-fit: contain;
+    transform: scale(var(--s, 1));
+    opacity: 0.72;
+    pointer-events: none;
+    transition:
+      opacity 220ms var(--v6-ease),
+      filter 260ms var(--v6-ease),
+      transform 260ms var(--v6-ease);
+  }
+
+  /* Optical normalization by asset kind */
+  .v6-logo[data-kind="mono"] {
+    filter: brightness(0) invert(1);
+  }
+
+  /* No isolation on ancestors so screen blend dissolves onto #14141a */
+  .v6-logo[data-kind="boxed"] {
+    filter: brightness(0.88) contrast(2.2);
+    mix-blend-mode: screen;
+  }
+
+  .v6-logo[data-kind="mixed"] {
+    filter: grayscale(1) invert(1) contrast(1.25);
+  }
+
+  .v6-logo[data-kind="badge"] {
+    filter: grayscale(1) brightness(1.15) contrast(1.1);
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .v6-cell:hover {
+      background: rgb(255 255 255 / 0.06);
+      border-color: rgb(255 255 255 / 0.16);
+      box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08);
+    }
+
+    .v6-cell:hover .v6-logo {
+      opacity: 1;
+      transform: scale(calc(var(--s, 1) * 1.05));
+    }
+
+    .v6-cell:hover .v6-logo[data-kind="mixed"] {
+      filter: invert(1) hue-rotate(180deg);
+    }
+
+    .v6-cell:hover .v6-logo[data-kind="badge"] {
+      filter: none;
+    }
+
+    /* Sibling dim targets logo + surface to preserve mix-blend-mode on boxed */
+    .v6-grid:has(.v6-cell:hover) .v6-cell:not(:hover) {
+      background: rgb(255 255 255 / 0.015);
+      border-color: rgb(255 255 255 / 0.035);
+    }
+
+    .v6-grid:has(.v6-cell:hover) .v6-cell:not(:hover) .v6-logo {
+      opacity: 0.45;
+    }
+  }
+
+  .v6-cell:active {
+    transform: scale(0.98);
+    transition-duration: 90ms;
+  }
+
+  @media (max-width: 767px) {
+    .v6-band {
+      padding-block: 4.8rem;
+    }
+
+    .v6-vessel {
+      padding: 2.8rem 2rem;
+    }
+
+    .v6-heading {
+      margin-bottom: 2rem;
+    }
+
+    .v6-grid {
+      grid-template-columns: none;
+      grid-auto-flow: column;
+      grid-auto-columns: 38%;
+      overflow-x: auto;
+      scroll-snap-type: x mandatory;
+      scroll-padding-inline: 2rem;
+      scrollbar-width: none;
+      padding-inline: 2rem;
+      margin-inline: -2rem;
+    }
+
+    .v6-grid::-webkit-scrollbar {
+      display: none;
+    }
+
+    .v6-cell {
+      aspect-ratio: 4 / 3;
+      padding: 1.2rem;
+      scroll-snap-align: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .v6-cell,
+    .v6-logo {
+      transition: none !important;
+    }
+
+    .v6-cell:active {
+      transform: none;
+    }
+
+    .v6-cell:hover .v6-logo {
+      transform: scale(var(--s, 1));
+    }
+  }
+</style>

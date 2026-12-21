@@ -1,0 +1,225 @@
+---
+import { Image } from "astro:assets";
+import { BRANDS } from "./brands";
+---
+
+<div class="v1-band" data-arena-v="1">
+  <section class="v1-section" aria-label="Companies I've worked with">
+    <h2 class="v1-heading">Companies I've worked with</h2>
+
+    <div class="v1-grid">
+      {
+        BRANDS.map((brand) => (
+          <div
+            class="v1-cell"
+            data-kind={brand.kind}
+            tabindex="0"
+            style={`--s: ${brand.scale}`}
+          >
+            <Image
+              src={brand.logo}
+              alt={brand.name}
+              width={200}
+              height={200}
+              class="v1-logo"
+              loading="lazy"
+              decoding="async"
+              draggable="false"
+            />
+          </div>
+        ))
+      }
+    </div>
+  </section>
+</div>
+
+<style>
+  .v1-band {
+    width: 100%;
+    background-color: #0b0b0f;
+    border-top: 1px solid rgb(255 255 255 / 0.08);
+    border-bottom: 1px solid rgb(255 255 255 / 0.08);
+    color: var(--white);
+    font-family: var(--ff);
+  }
+
+  .v1-section {
+    max-width: 960px;
+    margin: 0 auto;
+    padding-inline: var(--pi);
+    padding-block: 7.2rem;
+  }
+
+  .v1-heading {
+    margin: 0 0 3.6rem;
+    text-align: left;
+    font-family: var(--ff);
+    font-size: clamp(2.4rem, 3vw, 3rem);
+    font-variation-settings: var(--ff-semi);
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--white);
+  }
+
+  /* Open-edge architectural matrix: internal hairlines only, zero cards */
+  .v1-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* No transform, opacity, filter, or isolation on .v1-cell so boxed screen-blend resolves against #0b0b0f */
+  .v1-cell {
+    display: grid;
+    place-items: center;
+    min-height: 12.8rem;
+    padding: 2rem 1.4rem;
+    border-radius: 0;
+    background-color: transparent;
+    outline: none;
+    transition: background-color 360ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .v1-cell:hover,
+  .v1-cell:focus-visible {
+    background-color: rgb(255 255 255 / 0.03);
+  }
+
+  .v1-cell:focus-visible {
+    outline: 1px solid rgb(255 255 255 / 0.42);
+    outline-offset: -1px;
+  }
+
+  /* Mobile (2 columns, 14 items): internal hairlines only */
+  @media (max-width: 599px) {
+    .v1-section {
+      padding-block: 5.6rem;
+    }
+
+    .v1-cell:nth-child(n + 3) {
+      border-top: 1px solid rgb(255 255 255 / 0.08);
+    }
+
+    .v1-cell:nth-child(odd) {
+      border-right: 1px solid rgb(255 255 255 / 0.08);
+    }
+  }
+
+  /* Tablet (4 columns, 14 items): hairlines strictly between occupied cells */
+  @media (min-width: 600px) and (max-width: 899px) {
+    .v1-section {
+      padding-block: 6.4rem;
+    }
+
+    .v1-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .v1-cell {
+      min-height: 13.2rem;
+      padding: 2.2rem 1.4rem;
+    }
+
+    .v1-cell:nth-child(n + 5) {
+      border-top: 1px solid rgb(255 255 255 / 0.08);
+    }
+
+    .v1-cell:not(:nth-child(4n)):not(:last-child) {
+      border-right: 1px solid rgb(255 255 255 / 0.08);
+    }
+  }
+
+  /* Desktop (7x2 matrix, 14 items): zero outer edges, zero double borders */
+  @media (min-width: 900px) {
+    .v1-grid {
+      grid-template-columns: repeat(7, minmax(0, 1fr));
+    }
+
+    .v1-cell {
+      min-height: 12.4rem;
+      padding: 2rem 1.2rem;
+    }
+
+    .v1-cell:nth-child(n + 8) {
+      border-top: 1px solid rgb(255 255 255 / 0.08);
+    }
+
+    .v1-cell:not(:nth-child(7n)) {
+      border-right: 1px solid rgb(255 255 255 / 0.08);
+    }
+  }
+
+  .v1-logo {
+    display: block;
+    width: 8.6rem;
+    height: 8.6rem;
+    max-width: 100%;
+    object-fit: contain;
+    opacity: 0.72;
+    transform: translateY(0) scale(var(--s, 1));
+    transform-origin: center;
+    user-select: none;
+    pointer-events: none;
+    transition:
+      opacity 420ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 480ms cubic-bezier(0.16, 1, 0.3, 1),
+      filter 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @media (min-width: 900px) {
+    .v1-logo {
+      width: 7.6rem;
+      height: 7.6rem;
+    }
+  }
+
+  /* Kind-aware dark surface optical normalization */
+  .v1-cell[data-kind="mono"] .v1-logo {
+    filter: brightness(0) invert(1);
+  }
+
+  .v1-cell[data-kind="boxed"] .v1-logo {
+    filter: brightness(0.88) contrast(2.2);
+    mix-blend-mode: screen;
+  }
+
+  .v1-cell[data-kind="mixed"] .v1-logo {
+    filter: grayscale(1) invert(1) contrast(1.25);
+  }
+
+  .v1-cell[data-kind="badge"] .v1-logo {
+    filter: grayscale(1) brightness(1.15) contrast(1.1);
+  }
+
+  /* Pure CSS :has() spotlight across the matrix */
+  .v1-grid:has(.v1-cell:hover, .v1-cell:focus-visible) .v1-logo {
+    opacity: 0.28;
+  }
+
+  .v1-grid .v1-cell:hover .v1-logo,
+  .v1-grid .v1-cell:focus-visible .v1-logo {
+    opacity: 1;
+    transform: translateY(-0.2rem) scale(calc(var(--s, 1) * 1.05));
+  }
+
+  .v1-grid .v1-cell[data-kind="mixed"]:hover .v1-logo,
+  .v1-grid .v1-cell[data-kind="mixed"]:focus-visible .v1-logo {
+    filter: invert(1) hue-rotate(180deg);
+  }
+
+  .v1-grid .v1-cell[data-kind="badge"]:hover .v1-logo,
+  .v1-grid .v1-cell[data-kind="badge"]:focus-visible .v1-logo {
+    filter: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .v1-cell,
+    .v1-logo {
+      transition: none;
+    }
+
+    .v1-grid .v1-cell:hover .v1-logo,
+    .v1-grid .v1-cell:focus-visible .v1-logo {
+      transform: translateY(0) scale(var(--s, 1));
+    }
+  }
+</style>

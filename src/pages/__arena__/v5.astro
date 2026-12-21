@@ -1,0 +1,188 @@
+---
+import { Image } from "astro:assets";
+import { BRANDS } from "./brands";
+
+const rows = [
+  BRANDS.slice(0, 5),
+  BRANDS.slice(5, 9),
+  BRANDS.slice(9, 14),
+];
+---
+
+<div class="v5-band" data-arena-v="5">
+  <section class="v5-section" aria-labelledby="v5-heading">
+    <h2 id="v5-heading" class="v5-heading">Companies I've worked with</h2>
+
+    <div class="v5-constellation">
+      {rows.map((row) => (
+        <div class="v5-row">
+          {row.map((brand) => (
+            <div class="v5-item">
+              <Image
+                src={brand.logo}
+                alt={brand.name}
+                width={200}
+                height={200}
+                class="v5-logo"
+                data-kind={brand.kind}
+                style={`--s: ${brand.scale};`}
+                loading="lazy"
+                decoding="async"
+              />
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
+  </section>
+</div>
+
+<style>
+  .v5-band {
+    width: 100%;
+    background: #0a0a0e;
+    color: #eceef2;
+    font-family: var(--ff);
+    padding-block: 8.8rem;
+  }
+
+  .v5-section {
+    max-width: 960px;
+    margin: 0 auto;
+    padding-inline: var(--pi);
+  }
+
+  .v5-heading {
+    margin: 0 0 5.2rem;
+    text-align: center;
+    font-family: var(--ff);
+    font-variation-settings: var(--ff-semi);
+    font-size: clamp(2.4rem, 3.2vw, 3.1rem);
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+    color: #eceef2;
+    text-wrap: balance;
+  }
+
+  .v5-constellation {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    row-gap: 4.4rem;
+  }
+
+  .v5-row {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    column-gap: clamp(2rem, 4.4vw, 4.8rem);
+    width: 100%;
+  }
+
+  .v5-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 1 12rem;
+    width: 12rem;
+    height: 8rem;
+  }
+
+  .v5-logo {
+    --s: 1;
+    display: block;
+    width: 11.6rem;
+    height: 11.6rem;
+    max-width: none;
+    object-fit: contain;
+    opacity: 0.62;
+    transform: scale(var(--s));
+    user-select: none;
+    -webkit-user-drag: none;
+    transition:
+      opacity 280ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 280ms cubic-bezier(0.16, 1, 0.3, 1),
+      filter 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .v5-logo[data-kind="mono"] {
+    filter: brightness(0) invert(1);
+  }
+
+  .v5-logo[data-kind="boxed"] {
+    filter: brightness(0.88) contrast(2.2);
+    mix-blend-mode: screen;
+  }
+
+  .v5-logo[data-kind="mixed"] {
+    filter: grayscale(1) invert(1) contrast(1.25);
+  }
+
+  .v5-logo[data-kind="badge"] {
+    filter: grayscale(1) brightness(1.15) contrast(1.1);
+  }
+
+  @media (hover: hover) {
+    .v5-constellation:has(.v5-item:hover) .v5-item:not(:hover) .v5-logo {
+      opacity: 0.22;
+    }
+
+    .v5-item:hover .v5-logo {
+      opacity: 1;
+      transform: scale(calc(var(--s) * 1.07));
+    }
+
+    .v5-item:hover .v5-logo[data-kind="mixed"] {
+      filter: invert(1) hue-rotate(180deg);
+    }
+
+    .v5-item:hover .v5-logo[data-kind="badge"] {
+      filter: none;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .v5-band {
+      padding-block: 6.4rem;
+    }
+
+    .v5-heading {
+      margin-bottom: 4rem;
+    }
+
+    .v5-constellation {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2.8rem 2.4rem;
+      justify-items: center;
+      align-items: center;
+    }
+
+    .v5-row {
+      display: contents;
+    }
+
+    .v5-item {
+      width: 100%;
+      max-width: 13.6rem;
+      height: 7.2rem;
+    }
+
+    .v5-logo {
+      width: clamp(9.2rem, 26vw, 11.2rem);
+      height: clamp(9.2rem, 26vw, 11.2rem);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .v5-logo {
+      transition-duration: 0.01ms;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) and (hover: hover) {
+    .v5-item:hover .v5-logo {
+      transform: scale(var(--s));
+    }
+  }
+</style>
