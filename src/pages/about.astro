@@ -4,24 +4,10 @@ import Base from "../layouts/Base.astro";
 import "../styles/about.css";
 const title = "Alexis Morin - About";
 
-import DesignArena from "./__arena__.astro"; // design-arena: do not commit
+import BrandsHelix from "../components/BrandsHelix.astro";
 import aboutPortrait from "../images/about/aboutPortrait@2x.jpg";
 import rightChevron from "../images/rightChevron.svg";
 import myDesignProcess from "../images/about/my-design-process.jpg";
-import audi from "../images/about/audi.svg";
-import autodesk from "../images/about/autodesk.svg";
-import ba from "../images/about/ba.svg";
-import compass from "../images/about/compass.svg";
-import designit from "../images/about/designit.svg";
-import ef from "../images/about/ef.svg";
-import ford from "../images/about/ford.svg";
-import hk from "../images/about/hk.png";
-import imagination from "../images/about/imagination.png";
-import jbl from "../images/about/jbl.png";
-import lightspeed from "../images/about/lightspeed.svg";
-import lincoln from "../images/about/lincoln.svg";
-import mastercard from "../images/about/mastercard.svg";
-import ubisoft from "../images/about/ubisoft.svg";
 import milano from "../images/about/milano@2x.jpg";
 import googlePlay from "../images/googlePlay.svg";
 import dotsName from "../images/about/side/dots-name.webp";
@@ -95,33 +81,7 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
       />
     </section>
   </div>
-  <DesignArena>
-    <div slot="current" class="content" id="brandsworkedwith">
-      <section aria-labelledby="companies-i-worked-with">
-        <h2 id="companies-i-worked-with">Companies I've worked with</h2>
-        <div
-          class="brandsgrid multi-col"
-          style="grid-template-columns: repeat(auto-fill,
-minmax(150px, 1fr))"
-        >
-          <Image src={audi} alt="Audi " />
-          <Image src={autodesk} alt="Autodesk " />
-          <Image src={ba} alt="Bombardier" />
-          <Image src={compass} alt="Compass" />
-          <Image src={designit} alt="Designit" />
-          <Image src={ef} alt="EF Education First" />
-          <Image src={ford} alt="Ford" />
-          <Image src={hk} alt="harmon/kardon" />
-          <Image src={imagination} alt="Imagination" />
-          <Image src={jbl} alt="JBL" />
-          <Image src={lightspeed} alt="Lightspeed Commerce" />
-          <Image src={lincoln} alt="Lincoln" />
-          <Image src={mastercard} alt="MasterCard" />
-          <Image src={ubisoft} alt="Ubisoft" />
-        </div>
-      </section>
-    </div>
-  </DesignArena>
+  <BrandsHelix />
   <div class="content" id="about_facts_h">
     <section>
       <div class="multi-col" style="--gtc: 1fr 2fr; margin-bottom: 2em">
@@ -390,16 +350,12 @@ minmax(150px, 1fr))"
           </div>
           <div class="dots-card">
             <h3 class="visually-hidden">Dots smartwatch face</h3>
-            <div
-              class="dots-scene"
-              id="dots-watch-hero"
-              aria-label="Interactive 3D preview of the Dots smartwatch face on three Pixel Watches"
-            ></div>
+            <div class="dots-scene" id="dots-watch-hero"></div>
             <div class="dots-scrim" aria-hidden="true"></div>
             <Image
               src={dotsName}
               class="dots-overlay"
-              alt=""
+              alt="Interactive 3D preview of the Dots smartwatch face on three Pixel Watches"
               role="presentation"
               loading="lazy"
             />

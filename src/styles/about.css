@@ -32,21 +32,6 @@
   text-align: left;
 }
 
-#brandsworkedwith {
-  background-color: #d7d7d8;
-  color: var(--grey);
-}
-
-.brandsgrid {
-  place-items: center;
-  gap: 25px;
-}
-
-.brandsgrid img {
-  width: 100%;
-  height: 100%;
-}
-
 #contact-buttons {
   margin: 1rem 0;
 }
