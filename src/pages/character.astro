@@ -1,0 +1,347 @@
+---
+// Standalone blank showcase page for the low-poly PS1 3D character preview.
+// Intentionally omits site Header/Footer so the canvas stays completely clean
+// before integrating onto /about.
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#141418" />
+    <title>Alexis Morin — PS1 3D Character</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <style>
+      :root {
+        --stage-bg: #141418;
+        --pill-bg: rgba(20, 20, 24, 0.72);
+        --pill-border: rgba(255, 255, 255, 0.14);
+        --pill-text: rgba(255, 255, 255, 0.88);
+        --pill-muted: rgba(255, 255, 255, 0.56);
+        --pill-active-bg: #ffffff;
+        --pill-active-text: #111114;
+        --pill-hover-bg: rgba(255, 255, 255, 0.12);
+      }
+
+      :root[data-stage="light"] {
+        --stage-bg: #f4f4f2;
+        --pill-bg: rgba(255, 255, 255, 0.78);
+        --pill-border: rgba(17, 17, 20, 0.14);
+        --pill-text: rgba(17, 17, 20, 0.90);
+        --pill-muted: rgba(17, 17, 20, 0.54);
+        --pill-active-bg: #111114;
+        --pill-active-text: #ffffff;
+        --pill-hover-bg: rgba(17, 17, 20, 0.08);
+      }
+
+      :root[data-stage="teal"] {
+        --stage-bg: #0c8a74;
+        --pill-bg: rgba(5, 36, 30, 0.68);
+        --pill-border: rgba(255, 255, 255, 0.22);
+        --pill-text: rgba(255, 255, 255, 0.94);
+        --pill-muted: rgba(255, 255, 255, 0.65);
+        --pill-active-bg: #ffffff;
+        --pill-active-text: #06443a;
+        --pill-hover-bg: rgba(255, 255, 255, 0.16);
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background-color: var(--stage-bg);
+        color: var(--pill-text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        transition: background-color 180ms ease;
+      }
+
+      #character-stage {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100dvh;
+        touch-action: none;
+      }
+
+      #loading-label {
+        position: fixed;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        font-size: 13px;
+        letter-spacing: 0.06em;
+        color: var(--pill-muted);
+        pointer-events: none;
+        transition: opacity 200ms ease;
+      }
+
+      #loading-label.hidden {
+        opacity: 0;
+      }
+
+      .controls {
+        position: fixed;
+        left: 50%;
+        bottom: max(16px, env(safe-area-inset-bottom));
+        transform: translateX(-50%);
+        z-index: 10;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        max-width: calc(100vw - 24px);
+        padding: 7px 10px;
+        border-radius: 20px;
+        background: var(--pill-bg);
+        border: 1px solid var(--pill-border);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+      }
+
+      .controls-row {
+        display: flex;
+        flex-wrap: nowrap;
+        justify-content: center;
+        align-items: center;
+        gap: 4px;
+        max-width: 100%;
+        overflow-x: auto;
+      }
+
+      .divider {
+        width: 1px;
+        height: 18px;
+        background: var(--pill-border);
+        margin: 0 2px;
+      }
+
+      button {
+        appearance: none;
+        border: 0;
+        background: transparent;
+        color: var(--pill-text);
+        font: inherit;
+        font-size: 11.5px;
+        line-height: 1;
+        padding: 7px 10px;
+        border-radius: 999px;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+
+      button:hover {
+        background: var(--pill-hover-bg);
+      }
+
+      button:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 2px;
+      }
+
+      button[aria-pressed="true"] {
+        background: var(--pill-active-bg);
+        color: var(--pill-active-text);
+      }
+
+      .bg-swatches {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 0 4px;
+      }
+
+      .swatch {
+        width: 18px;
+        height: 18px;
+        padding: 0;
+        border-radius: 999px;
+        border: 1px solid var(--pill-border);
+      }
+
+      .swatch[data-bg="dark"] {
+        background: #141418;
+      }
+
+      .swatch[data-bg="light"] {
+        background: #f4f4f2;
+      }
+
+      .swatch[data-bg="teal"] {
+        background: #0c8a74;
+      }
+
+      .swatch[aria-pressed="true"] {
+        outline: 2px solid var(--pill-text);
+        outline-offset: 1px;
+        background: inherit;
+      }
+
+      .swatch[data-bg="dark"][aria-pressed="true"] {
+        background: #141418;
+      }
+
+      .swatch[data-bg="light"][aria-pressed="true"] {
+        background: #f4f4f2;
+      }
+
+      .swatch[data-bg="teal"][aria-pressed="true"] {
+        background: #0c8a74;
+      }
+
+      @media (max-width: 720px) {
+        .controls {
+          border-radius: 18px;
+          padding: 8px;
+        }
+        .divider {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main id="character-stage" aria-label="Interactive low-poly PlayStation 1 3D character viewer"></main>
+    <div id="loading-label" role="status" aria-live="polite">Loading PS1 character…</div>
+
+    <nav class="controls" aria-label="Character animation and display controls">
+      <div class="controls-row">
+        <button type="button" data-anim="Idle" aria-pressed="true" title="Key 1">Idle</button>
+        <button type="button" data-anim="Wave" aria-pressed="false" title="Key 2">Wave</button>
+        <button type="button" data-anim="Thinking" aria-pressed="false" title="Key 3">Thinking</button>
+        <button type="button" data-anim="Crouching" aria-pressed="false" title="Key 4">Crouching</button>
+        <button type="button" data-anim="Waiting" aria-pressed="false" title="Key 5">Waiting</button>
+        <button type="button" data-anim="ArmSwing" aria-pressed="false" title="Key 6">Arm Swing</button>
+        <button type="button" data-anim="Showcase" aria-pressed="false" title="Key S">Showcase</button>
+      </div>
+      <div class="controls-row">
+        <button type="button" data-anim="Dashboard" aria-pressed="false" title="Key 7">Dashboard</button>
+        <button type="button" data-anim="Aha" aria-pressed="false" title="Key 8">Aha!</button>
+        <button type="button" data-anim="Notes" aria-pressed="false" title="Key 9">Notes</button>
+        <button type="button" data-anim="Whiteboard" aria-pressed="false" title="Key 0">Whiteboard</button>
+        <button type="button" data-anim="Magic" aria-pressed="false" title="Key -">Magic</button>
+        <button type="button" data-anim="Talk" aria-pressed="false" title="Key =">Talk</button>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <button type="button" id="toggle-wire" aria-pressed="false" title="Key W">Wireframe</button>
+        <button type="button" id="toggle-ps1" aria-pressed="true" title="Key P">PS1 FX</button>
+
+        <span class="divider" aria-hidden="true"></span>
+
+        <div class="bg-swatches" role="group" aria-label="Stage background">
+          <button type="button" class="swatch" data-bg="dark" aria-label="Dark background" aria-pressed="true"></button>
+          <button type="button" class="swatch" data-bg="light" aria-label="Light background" aria-pressed="false"></button>
+          <button type="button" class="swatch" data-bg="teal" aria-label="Teal studio background" aria-pressed="false"></button>
+        </div>
+      </div>
+    </nav>
+
+    <script>
+      import { mountPS1Character } from "../scripts/character/ps1-character.js";
+
+      const stage = document.getElementById("character-stage");
+      const loadingLabel = document.getElementById("loading-label");
+      const animButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-anim]"));
+      const wireBtn = document.getElementById("toggle-wire") as HTMLButtonElement | null;
+      const ps1Btn = document.getElementById("toggle-ps1") as HTMLButtonElement | null;
+      const bgButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-bg]"));
+
+      let wireOn = false;
+      let ps1On = true;
+      let controller: Awaited<ReturnType<typeof mountPS1Character>> | null = null;
+
+      const setActiveAnimUI = (name: string) => {
+        for (const btn of animButtons) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.anim === name));
+        }
+      };
+
+      const setBackground = (mode: string) => {
+        if (mode === "dark") {
+          document.documentElement.removeAttribute("data-stage");
+        } else {
+          document.documentElement.setAttribute("data-stage", mode);
+        }
+        for (const btn of bgButtons) {
+          btn.setAttribute("aria-pressed", String(btn.dataset.bg === mode));
+        }
+      };
+
+      for (const btn of bgButtons) {
+        btn.addEventListener("click", () => {
+          if (btn.dataset.bg) setBackground(btn.dataset.bg);
+        });
+      }
+
+      const init = async () => {
+        if (!stage) return;
+        try {
+          controller = await mountPS1Character(stage, {
+            glbUrl: "/character/alexis_ps1.glb",
+            initialAnimation: "Idle",
+            ps1Enabled: ps1On,
+            wireframe: wireOn,
+            onReady: ({ currentAnimation }) => {
+              loadingLabel?.classList.add("hidden");
+              if (currentAnimation) setActiveAnimUI(currentAnimation);
+            },
+            onAnimationChange: setActiveAnimUI,
+          });
+        } catch (err) {
+          console.error("Failed to mount PS1 character:", err);
+          if (loadingLabel) {
+            loadingLabel.textContent = "Failed to load 3D character.";
+          }
+        }
+      };
+
+      for (const btn of animButtons) {
+        btn.addEventListener("click", () => {
+          const anim = btn.dataset.anim;
+          if (anim && controller) {
+            controller.setAnimation(anim);
+          }
+        });
+      }
+
+      wireBtn?.addEventListener("click", () => {
+        wireOn = !wireOn;
+        wireBtn.setAttribute("aria-pressed", String(wireOn));
+        controller?.setWireframe(wireOn);
+      });
+
+      ps1Btn?.addEventListener("click", () => {
+        ps1On = !ps1On;
+        ps1Btn.setAttribute("aria-pressed", String(ps1On));
+        controller?.setPS1Enabled(ps1On);
+      });
+
+      window.addEventListener("keydown", (e) => {
+        if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+        const key = e.key.toLowerCase();
+        const keyOrder = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="];
+        const animIndex = keyOrder.indexOf(key);
+        if (animIndex >= 0 && animIndex < animButtons.length) {
+          const anim = animButtons[animIndex].dataset.anim;
+          if (anim && controller) controller.setAnimation(anim);
+          return;
+        }
+        if (key === "s") controller?.setAnimation("Showcase");
+        if (key === "w") wireBtn?.click();
+        if (key === "p") ps1Btn?.click();
+        if (key === "r") controller?.resetView();
+      });
+
+      init();
+    </script>
+  </body>
+</html>

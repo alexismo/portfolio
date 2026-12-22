@@ -1,0 +1,585 @@
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { createPS1PropManager } from "./ps1-props.js";
+
+const DEFAULT_GLB_URL = "/character/alexis_ps1.glb";
+const ANIMATION_ORDER = [
+  "Idle",
+  "Wave",
+  "Thinking",
+  "Crouching",
+  "Waiting",
+  "ArmSwing",
+  "Dashboard",
+  "Aha",
+  "Notes",
+  "Whiteboard",
+  "Magic",
+  "Talk",
+  "Showcase",
+];
+
+// Authentic PS1 4x4 Bayer ordered dithering + 15-bit RGB555 quantization pass
+const PS1_POST_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = vec4( position.xy, 0.0, 1.0 );
+  }
+`;
+
+const PS1_POST_FRAG = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec2 uResolution;
+  uniform float uDitherEnabled;
+  uniform float uDitherStrength;
+  uniform float uColorSteps;
+  uniform float uExposure;
+
+  varying vec2 vUv;
+
+  float bayer4x4( vec2 p ) {
+    int x = int( mod( p.x, 4.0 ) );
+    int y = int( mod( p.y, 4.0 ) );
+    int index = y * 4 + x;
+    if ( index == 0 )  return 0.0 / 16.0;
+    if ( index == 1 )  return 8.0 / 16.0;
+    if ( index == 2 )  return 2.0 / 16.0;
+    if ( index == 3 )  return 10.0 / 16.0;
+    if ( index == 4 )  return 12.0 / 16.0;
+    if ( index == 5 )  return 4.0 / 16.0;
+    if ( index == 6 )  return 14.0 / 16.0;
+    if ( index == 7 )  return 6.0 / 16.0;
+    if ( index == 8 )  return 3.0 / 16.0;
+    if ( index == 9 )  return 11.0 / 16.0;
+    if ( index == 10 ) return 1.0 / 16.0;
+    if ( index == 11 ) return 9.0 / 16.0;
+    if ( index == 12 ) return 15.0 / 16.0;
+    if ( index == 13 ) return 7.0 / 16.0;
+    if ( index == 14 ) return 13.0 / 16.0;
+    return 5.0 / 16.0;
+  }
+
+  vec3 linearToSrgb( vec3 c ) {
+    vec3 lo = c * 12.92;
+    vec3 hi = 1.055 * pow( max( c, vec3( 0.0 ) ), vec3( 1.0 / 2.4 ) ) - 0.055;
+    return mix( lo, hi, step( vec3( 0.0031308 ), c ) );
+  }
+
+  void main() {
+    vec4 texel = texture2D( tDiffuse, vUv );
+    if ( texel.a < 0.01 ) {
+      gl_FragColor = vec4( 0.0 );
+      return;
+    }
+
+    // Un-premultiply transparent render target RGB so translucent glow/glass isn't darkened
+    vec3 color = ( texel.rgb / max( texel.a, 0.05 ) ) * uExposure;
+    // Soft roll-off similar to console display contrast
+    color = color / ( color + vec3( 0.22 ) ) * 1.18;
+    color = clamp( linearToSrgb( color ), 0.0, 1.0 );
+
+    if ( uDitherEnabled > 0.5 ) {
+      vec2 pixCoord = floor( vUv * uResolution );
+      float threshold = bayer4x4( pixCoord ) - 0.5;
+      // Subtle PS1 ordered dither + 15-bit RGB555 (32 levels per channel)
+      color += ( threshold / uColorSteps ) * uDitherStrength;
+      color = clamp( color, 0.0, 1.0 );
+      color = floor( color * uColorSteps + 0.5 ) / uColorSteps;
+    }
+
+    gl_FragColor = vec4( color, texel.a );
+  }
+`;
+
+function createPS1Material(sourceMat, sharedUniforms) {
+  const map = sourceMat?.map || null;
+  if (map) {
+    map.magFilter = THREE.NearestFilter;
+    map.minFilter = THREE.NearestFilter;
+    map.generateMipmaps = false;
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.needsUpdate = true;
+  }
+
+  const mat = new THREE.MeshLambertMaterial({
+    map,
+    color: map ? 0xffffff : sourceMat?.color?.clone() || 0xffffff,
+    side: THREE.DoubleSide,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uSnapGrid = sharedUniforms.uSnapGrid;
+    shader.uniforms.uSnapEnabled = sharedUniforms.uSnapEnabled;
+    shader.uniforms.uAffineStrength = sharedUniforms.uAffineStrength;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform vec2 uSnapGrid;
+uniform float uSnapEnabled;
+varying vec2 vAffineUv;
+varying float vAffineW;`
+      )
+      .replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+if ( uSnapEnabled > 0.5 ) {
+  vec4 ps1Clip = gl_Position;
+  float invW = 1.0 / max( abs( ps1Clip.w ), 0.0001 );
+  vec3 ndc = ps1Clip.xyz * invW;
+  ndc.xy = floor( uSnapGrid * ndc.xy + 0.5 ) / uSnapGrid;
+  gl_Position.xyz = ndc * ps1Clip.w;
+}
+#ifdef USE_MAP
+  vAffineUv = vMapUv * gl_Position.w;
+  vAffineW = gl_Position.w;
+#else
+  vAffineUv = vec2( 0.0 );
+  vAffineW = 1.0;
+#endif`
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        "#include <common>",
+        `#include <common>
+uniform float uAffineStrength;
+varying vec2 vAffineUv;
+varying float vAffineW;`
+      )
+      .replace(
+        "#include <map_fragment>",
+        `#ifdef USE_MAP
+  vec2 ps1Uv = mix( vMapUv, vAffineUv / max( vAffineW, 0.0001 ), uAffineStrength );
+  vec4 sampledDiffuseColor = texture2D( map, ps1Uv );
+  diffuseColor *= sampledDiffuseColor;
+#endif`
+      );
+  };
+
+  mat.customProgramCacheKey = () => "alexis-ps1-lambert-v1";
+  return mat;
+}
+
+/**
+ * Mount the interactive PlayStation 1 low-poly character viewer inside `container`.
+ *
+ * Returns controller API:
+ *   - setAnimation(name)
+ *   - setWireframe(enabled)
+ *   - setPS1Enabled(enabled)
+ *   - setShadowColor(hex)
+ *   - resetView()
+ *   - getAnimations()
+ *   - dispose()
+ */
+export async function mountPS1Character(container, options = {}) {
+  if (!container) {
+    throw new Error("mountPS1Character requires a valid DOM container element.");
+  }
+
+  const {
+    glbUrl = DEFAULT_GLB_URL,
+    initialAnimation = "Idle",
+    pixelHeight = 270,
+    snapHeight = 180,
+    affineStrength = 0.58,
+    ditherStrength = 1.55,
+    colorSteps = 31.0,
+    ps1Enabled = true,
+    wireframe = false,
+    onReady,
+    onAnimationChange,
+  } = options;
+
+  let disposed = false;
+  let ps1Active = ps1Enabled;
+  let wireframeActive = wireframe;
+
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: false,
+    alpha: true,
+    premultipliedAlpha: true,
+    powerPreference: "high-performance",
+  });
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.domElement.style.display = "block";
+  renderer.domElement.style.width = "100%";
+  renderer.domElement.style.height = "100%";
+  renderer.domElement.style.background = "transparent";
+  renderer.domElement.style.imageRendering = ps1Active ? "pixelated" : "auto";
+  renderer.domElement.style.opacity = "0";
+  renderer.domElement.style.transition = "opacity 220ms ease";
+  container.style.cursor = "grab";
+  container.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  scene.background = null;
+
+  // Classic PS1 character lighting: warm key, crisp teal-cyan rim, gentle hemisphere fill
+  const hemi = new THREE.HemisphereLight(0xdcebf2, 0x263238, 0.95);
+  scene.add(hemi);
+
+  const keyLight = new THREE.DirectionalLight(0xfff4e4, 2.35);
+  keyLight.position.set(2.2, 3.6, 3.0);
+  scene.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(0x6ff0e2, 1.65);
+  rimLight.position.set(-2.6, 2.2, -2.2);
+  scene.add(rimLight);
+
+  const fillLight = new THREE.DirectionalLight(0xc8dcf5, 0.65);
+  fillLight.position.set(-1.5, 0.8, 2.2);
+  scene.add(fillLight);
+
+  // Subtle radial contact shadow disc at y=0
+  const shadowCanvas = document.createElement("canvas");
+  shadowCanvas.width = 64;
+  shadowCanvas.height = 64;
+  const sctx = shadowCanvas.getContext("2d");
+  const grad = sctx.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+  grad.addColorStop(0.6, "rgba(0, 0, 0, 0.25)");
+  grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+  sctx.fillStyle = grad;
+  sctx.fillRect(0, 0, 64, 64);
+
+  const shadowTex = new THREE.CanvasTexture(shadowCanvas);
+  shadowTex.magFilter = THREE.NearestFilter;
+  shadowTex.minFilter = THREE.NearestFilter;
+  shadowTex.generateMipmaps = false;
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: shadowTex,
+    transparent: true,
+    depthWrite: false,
+  });
+  const shadowDisc = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.95), shadowMat);
+  shadowDisc.rotation.x = -Math.PI / 2;
+  shadowDisc.position.y = 0.002;
+  scene.add(shadowDisc);
+
+  // Camera framing full character + side props (e.g., Whiteboard) with clearance above 2-row dock
+  const fovDeg = 32;
+  const camera = new THREE.PerspectiveCamera(fovDeg, 1, 0.1, 40);
+  const defaultTarget = new THREE.Vector3(-0.04, 0.80, 0);
+  const defaultCamPos = new THREE.Vector3(0.36, 1.18, 4.75);
+  camera.position.copy(defaultCamPos);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 1.6;
+  controls.maxDistance = 7.5;
+  controls.minPolarAngle = Math.PI * 0.12;
+  controls.maxPolarAngle = Math.PI * 0.52;
+  controls.target.copy(defaultTarget);
+  controls.update();
+
+  // Shared PS1 uniforms
+  const sharedUniforms = {
+    uSnapGrid: { value: new THREE.Vector2(snapHeight * 1.5, snapHeight) },
+    uSnapEnabled: { value: ps1Active ? 1.0 : 0.0 },
+    uAffineStrength: { value: ps1Active ? affineStrength : 0.0 },
+  };
+
+  // Offscreen low-res PS1 render target + post-process Bayer dithering quad
+  let rt = new THREE.WebGLRenderTarget(480, pixelHeight, {
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    depthBuffer: true,
+    stencilBuffer: false,
+  });
+
+  const postScene = new THREE.Scene();
+  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const postMat = new THREE.ShaderMaterial({
+    vertexShader: PS1_POST_VERT,
+    fragmentShader: PS1_POST_FRAG,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+    uniforms: {
+      tDiffuse: { value: rt.texture },
+      uResolution: { value: new THREE.Vector2(480, pixelHeight) },
+      uDitherEnabled: { value: ps1Active ? 1.0 : 0.0 },
+      uDitherStrength: { value: ditherStrength },
+      uColorSteps: { value: colorSteps },
+      uExposure: { value: 1.12 },
+    },
+  });
+  const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat);
+  postScene.add(postQuad);
+
+  const resize = () => {
+    const width = Math.max(1, container.clientWidth);
+    const height = Math.max(1, container.clientHeight);
+    const aspect = width / height;
+
+    camera.aspect = aspect;
+    camera.updateProjectionMatrix();
+
+    if (ps1Active) {
+      const rtH = pixelHeight;
+      const rtW = Math.max(1, Math.round(rtH * aspect));
+      if (rt.width !== rtW || rt.height !== rtH) {
+        rt.setSize(rtW, rtH);
+      }
+      renderer.setPixelRatio(1);
+      renderer.setSize(rtW, rtH, false);
+      postMat.uniforms.uResolution.value.set(rtW, rtH);
+      sharedUniforms.uSnapGrid.value.set(Math.round(snapHeight * aspect), snapHeight);
+      renderer.domElement.style.imageRendering = "pixelated";
+    } else {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      renderer.setPixelRatio(dpr);
+      renderer.setSize(width, height, false);
+      const fullW = Math.round(width * dpr);
+      const fullH = Math.round(height * dpr);
+      if (rt.width !== fullW || rt.height !== fullH) {
+        rt.setSize(fullW, fullH);
+      }
+      postMat.uniforms.uResolution.value.set(fullW, fullH);
+      sharedUniforms.uSnapGrid.value.set(fullW, fullH);
+      renderer.domElement.style.imageRendering = "auto";
+    }
+  };
+
+  const resizeObs = new ResizeObserver(resize);
+  resizeObs.observe(container);
+  resize();
+
+  const onPointerDown = () => {
+    container.style.cursor = "grabbing";
+  };
+  const onPointerUp = () => {
+    container.style.cursor = "grab";
+  };
+  const resetView = () => {
+    controls.target.copy(defaultTarget);
+    camera.position.copy(defaultCamPos);
+    controls.update();
+  };
+
+  renderer.domElement.addEventListener("pointerdown", onPointerDown);
+  window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", onPointerUp);
+  renderer.domElement.addEventListener("dblclick", resetView);
+
+  // Load GLB
+  const loader = new GLTFLoader();
+  const gltf = await loader.loadAsync(glbUrl);
+  if (disposed) return null;
+
+  const modelRoot = gltf.scene;
+  const wireOverlays = [];
+  const wireMat = new THREE.MeshBasicMaterial({
+    color: 0x0b0e12,
+    wireframe: true,
+    transparent: true,
+    opacity: 0.72,
+    depthTest: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+
+  // Note: Blender -Y front exports to glTF +Z front (standard right-handed Y-up)
+  const createdMaterials = [];
+  modelRoot.traverse((obj) => {
+    if (!obj.isMesh) return;
+    obj.frustumCulled = false;
+
+    const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const ps1Mat = createPS1Material(srcMat, sharedUniforms);
+    obj.material = ps1Mat;
+    createdMaterials.push(ps1Mat);
+
+    // Build synchronized wireframe SkinnedMesh overlay (shares exact skeleton!)
+    if (obj.isSkinnedMesh) {
+      const wireMesh = new THREE.SkinnedMesh(obj.geometry, wireMat);
+      wireMesh.name = `${obj.name}_Wireframe`;
+      wireMesh.frustumCulled = false;
+      wireMesh.bind(obj.skeleton, obj.bindMatrix);
+      wireMesh.visible = wireframeActive;
+      wireMesh.renderOrder = 2;
+      obj.parent.add(wireMesh);
+      wireOverlays.push(wireMesh);
+    }
+  });
+
+  scene.add(modelRoot);
+  modelRoot.updateMatrixWorld(true);
+
+  const propManager = createPS1PropManager({ scene, modelRoot, sharedUniforms });
+
+  // AnimationMixer setup
+  const mixer = new THREE.AnimationMixer(modelRoot);
+  const actionsMap = new Map();
+  for (const clip of gltf.animations) {
+    const action = mixer.clipAction(clip);
+    action.setLoop(THREE.LoopRepeat, Infinity);
+    action.clampWhenFinished = false;
+    actionsMap.set(clip.name, action);
+  }
+
+  const availableAnims = ANIMATION_ORDER.filter((n) => actionsMap.has(n));
+  for (const k of actionsMap.keys()) {
+    if (!availableAnims.includes(k)) availableAnims.push(k);
+  }
+
+  let currentName = null;
+  let currentAction = null;
+
+  const setAnimation = (name, fadeSec = 0.28) => {
+    const nextAction = actionsMap.get(name);
+    if (!nextAction) return false;
+    if (currentName === name) return true;
+
+    nextAction.reset();
+    nextAction.setEffectiveWeight(1);
+    nextAction.setEffectiveTimeScale(1);
+    nextAction.play();
+
+    if (currentAction) {
+      currentAction.crossFadeTo(nextAction, fadeSec, false);
+    }
+    currentAction = nextAction;
+    currentName = name;
+    propManager.setAnimation(name);
+    onAnimationChange?.(name);
+    return true;
+  };
+
+  const startAnim = actionsMap.has(initialAnimation)
+    ? initialAnimation
+    : availableAnims[0] || null;
+  if (startAnim) {
+    setAnimation(startAnim, 0);
+    // Advance slightly so frame 0 renders a lively relaxed pose immediately
+    mixer.update(prefersReducedMotion ? 0.45 : 0.016);
+  }
+
+  const setWireframe = (enabled) => {
+    wireframeActive = Boolean(enabled);
+    for (const wm of wireOverlays) wm.visible = wireframeActive;
+  };
+
+  const setPS1Enabled = (enabled) => {
+    ps1Active = Boolean(enabled);
+    sharedUniforms.uSnapEnabled.value = ps1Active ? 1.0 : 0.0;
+    sharedUniforms.uAffineStrength.value = ps1Active ? affineStrength : 0.0;
+    postMat.uniforms.uDitherEnabled.value = ps1Active ? 1.0 : 0.0;
+    resize();
+  };
+
+  // Render loop
+  const clock = new THREE.Clock();
+  let rafId = 0;
+
+  const tick = () => {
+    if (disposed) return;
+    rafId = requestAnimationFrame(tick);
+
+    const dt = Math.min(clock.getDelta(), 0.05);
+    if (!prefersReducedMotion) {
+      mixer.update(dt);
+    } else if (currentAction) {
+      // Allow subtle slow breathing motion when user explicitly selects animations
+      mixer.update(dt * 0.25);
+    }
+
+    modelRoot.updateMatrixWorld(true);
+    propManager.update(
+      dt,
+      clock.elapsedTime,
+      currentAction ? currentAction.time : 0,
+      currentAction ? currentAction.getClip().duration : 1
+    );
+
+    controls.update();
+
+    if (ps1Active) {
+      renderer.setRenderTarget(rt);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+
+      renderer.setRenderTarget(null);
+      renderer.clear(true, true, false);
+      renderer.render(postScene, postCam);
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+    }
+  };
+
+  // First frame fade-in
+  tick();
+  renderer.domElement.style.opacity = "1";
+
+  onReady?.({
+    animations: availableAnims,
+    currentAnimation: currentName,
+  });
+
+  const dispose = () => {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    resizeObs.disconnect();
+    renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+    window.removeEventListener("pointerup", onPointerUp);
+    window.removeEventListener("pointercancel", onPointerUp);
+    renderer.domElement.removeEventListener("dblclick", resetView);
+    controls.dispose();
+    mixer.stopAllAction();
+    propManager.dispose();
+
+    const geos = new Set();
+    modelRoot.traverse((obj) => {
+      if (obj.geometry && !geos.has(obj.geometry)) {
+        geos.add(obj.geometry);
+        obj.geometry.dispose();
+      }
+    });
+    for (const m of createdMaterials) {
+      m.map?.dispose();
+      m.dispose();
+    }
+    wireMat.dispose();
+    shadowDisc.geometry.dispose();
+    shadowTex.dispose();
+    shadowMat.dispose();
+    postQuad.geometry.dispose();
+    postMat.dispose();
+    rt.dispose();
+    renderer.dispose();
+
+    if (renderer.domElement.parentNode === container) {
+      container.removeChild(renderer.domElement);
+    }
+  };
+
+  return {
+    setAnimation,
+    setWireframe,
+    setPS1Enabled,
+    resetView,
+    getAnimations: () => [...availableAnims],
+    dispose,
+    scene,
+    camera,
+    controls,
+    renderer,
+  };
+}
