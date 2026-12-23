@@ -39,7 +39,7 @@
     bottom: 0;
     right: 0;
     left: 0;
-    z-index: 2;
+    z-index: 100;
     background-color: var(--dark-grey);
     border-radius: 100vmax;
     border: solid 1px rgb(255 255 255 / 0.16);

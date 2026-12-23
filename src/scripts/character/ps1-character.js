@@ -288,6 +288,10 @@ export async function mountPS1Character(container, options = {}) {
     colorSteps = 31.0,
     ps1Enabled = true,
     wireframe = false,
+    enableZoom = true,
+    cameraTarget = [-0.04, 0.80, 0],
+    cameraPosition = [0.36, 1.18, 4.75],
+    minVisibleWidth = 0,
     onReady,
     onAnimationChange,
     onAnimationLoading,
@@ -295,6 +299,7 @@ export async function mountPS1Character(container, options = {}) {
   } = options;
 
   let disposed = false;
+  let paused = false;
   let ps1Active = ps1Enabled;
   let wireframeActive = wireframe;
   const lazyAbort = new AbortController();
@@ -316,6 +321,7 @@ export async function mountPS1Character(container, options = {}) {
   renderer.domElement.style.height = "100%";
   renderer.domElement.style.background = "transparent";
   renderer.domElement.style.imageRendering = ps1Active ? "pixelated" : "auto";
+  renderer.domElement.style.touchAction = enableZoom ? "none" : "pan-y";
   renderer.domElement.style.opacity = "0";
   renderer.domElement.style.transition = "opacity 220ms ease";
   container.style.cursor = "grab";
@@ -369,20 +375,38 @@ export async function mountPS1Character(container, options = {}) {
   // Camera framing full character + side props (e.g., Whiteboard) with clearance above 2-row dock
   const fovDeg = 32;
   const camera = new THREE.PerspectiveCamera(fovDeg, 1, 0.1, 40);
-  const defaultTarget = new THREE.Vector3(-0.04, 0.80, 0);
-  const defaultCamPos = new THREE.Vector3(0.36, 1.18, 4.75);
+  const defaultTarget = new THREE.Vector3(cameraTarget[0], cameraTarget[1], cameraTarget[2]);
+  const defaultCamPos = new THREE.Vector3(cameraPosition[0], cameraPosition[1], cameraPosition[2]);
+  const baseOffset = defaultCamPos.clone().sub(defaultTarget);
+  const baseDist = baseOffset.length();
+  const baseDir = baseOffset.clone().normalize();
+  let userOrbited = false;
   camera.position.copy(defaultCamPos);
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
+  controls.enableZoom = enableZoom;
   controls.minDistance = 1.6;
-  controls.maxDistance = 7.5;
+  controls.maxDistance = 8.5;
   controls.minPolarAngle = Math.PI * 0.12;
   controls.maxPolarAngle = Math.PI * 0.52;
   controls.target.copy(defaultTarget);
   controls.update();
+
+  const applyFramedCamera = (aspect) => {
+    if (minVisibleWidth > 0) {
+      const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
+      const hTan = Math.tan(vFovHalf) * aspect;
+      const neededDist = Math.max(baseDist, (minVisibleWidth * 0.5) / Math.max(hTan, 0.1));
+      camera.position.copy(defaultTarget).addScaledVector(baseDir, neededDist);
+    } else {
+      camera.position.copy(defaultCamPos);
+    }
+    controls.target.copy(defaultTarget);
+    controls.update();
+  };
 
   // Shared PS1 uniforms
   const sharedUniforms = {
@@ -429,6 +453,10 @@ export async function mountPS1Character(container, options = {}) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
 
+    if (minVisibleWidth > 0 && !userOrbited) {
+      applyFramedCamera(aspect);
+    }
+
     if (ps1Active) {
       const rtH = pixelHeight;
       const rtW = Math.max(1, Math.round(rtH * aspect));
@@ -460,15 +488,15 @@ export async function mountPS1Character(container, options = {}) {
   resize();
 
   const onPointerDown = () => {
+    userOrbited = true;
     container.style.cursor = "grabbing";
   };
   const onPointerUp = () => {
     container.style.cursor = "grab";
   };
   const resetView = () => {
-    controls.target.copy(defaultTarget);
-    camera.position.copy(defaultCamPos);
-    controls.update();
+    userOrbited = false;
+    applyFramedCamera(camera.aspect);
   };
 
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -662,7 +690,7 @@ export async function mountPS1Character(container, options = {}) {
   let rafId = 0;
 
   const tick = () => {
-    if (disposed) return;
+    if (disposed || paused) return;
     rafId = requestAnimationFrame(tick);
 
     const dt = Math.min(clock.getDelta(), 0.05);
@@ -695,6 +723,19 @@ export async function mountPS1Character(container, options = {}) {
       renderer.setRenderTarget(null);
       renderer.clear(true, true, false);
       renderer.render(scene, camera);
+    }
+  };
+
+  const setPaused = (nextPaused) => {
+    const shouldPause = Boolean(nextPaused);
+    if (paused === shouldPause || disposed) return;
+    paused = shouldPause;
+    if (paused) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    } else {
+      clock.getDelta();
+      tick();
     }
   };
 
@@ -759,6 +800,7 @@ export async function mountPS1Character(container, options = {}) {
     isAnimationLoaded: (name) => actionsMap.has(name),
     setWireframe,
     setPS1Enabled,
+    setPaused,
     resetView,
     getAnimations: () => [...availableAnims],
     dispose,

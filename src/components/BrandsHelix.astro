@@ -149,9 +149,18 @@ const BRANDS: Brand[] = [
     color: "#006ef5",
   },
 ];
+
+interface Props {
+  compact?: boolean;
+}
+
+const { compact = false } = Astro.props;
 ---
 
-<div class="content brands-helix-band" id="brandsworkedwith">
+<div
+  class:list={["content", "brands-helix-band", compact && "brands-helix-compact"]}
+  id="brandsworkedwith"
+>
   <div class="brands-helix-sticky">
     <section
       class="brands-helix-section"
@@ -618,6 +627,96 @@ const BRANDS: Brand[] = [
         .brands-helix-item {
           width: 12rem;
           height: 8.4rem;
+        }
+      }
+    }
+  }
+
+  /* Compact right-column mode for /about sticky 2-column layout */
+  .brands-helix-band.brands-helix-compact {
+    background-color: transparent;
+    padding-block: 3.2rem;
+    border-block: 1px solid rgb(255 255 255 / 0.1);
+    overflow-x: clip;
+  }
+
+  .brands-helix-band.brands-helix-compact .brands-helix-section {
+    max-width: none;
+    padding-inline: 0;
+    container-type: inline-size;
+  }
+
+  .brands-helix-band.brands-helix-compact .brands-helix-title {
+    margin-bottom: 2.8rem;
+    text-align: left;
+    font-size: clamp(2.4rem, 3vw, 3rem);
+  }
+
+  .brands-helix-band.brands-helix-compact .brands-helix-stage {
+    --logo-base: 0.44;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 2.4rem 1.8rem;
+  }
+
+  .brands-helix-band.brands-helix-compact .brands-helix-item {
+    height: 7.6rem;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    @supports (top: calc(sibling-index() * 1px)) and
+      (top: calc(sibling-count() * 1px)) and (top: round(down, 1.5px, 1px)) and
+      (top: calc(sin(45deg) * 1px)) and (animation-timeline: view()) and
+      (animation-range: entry) and (view-timeline: --brands-tl block) {
+      .brands-helix-band.brands-helix-compact {
+        min-height: 135svh;
+        padding-block: 0;
+      }
+
+      .brands-helix-band.brands-helix-compact .brands-helix-sticky {
+        top: 0;
+        min-height: 92svh;
+      }
+
+      .brands-helix-band.brands-helix-compact .brands-helix-section {
+        grid-template-columns: 1fr;
+        gap: 2rem;
+        padding-inline: 0;
+      }
+
+      .brands-helix-band.brands-helix-compact .brands-helix-title {
+        margin-bottom: 0;
+      }
+
+      .brands-helix-band.brands-helix-compact .brands-helix-stage {
+        --pitch: 6rem;
+        --rx: clamp(9rem, 24cqi, 14.5rem);
+        --rz: 12rem;
+        --logo-base: 0.38;
+        height: 48rem;
+      }
+
+      .brands-helix-band.brands-helix-compact .brands-helix-item {
+        width: 13rem;
+        height: 8.4rem;
+      }
+
+      @media (max-width: 820px) {
+        .brands-helix-band.brands-helix-compact {
+          min-height: auto;
+        }
+
+        .brands-helix-band.brands-helix-compact .brands-helix-sticky {
+          position: static;
+          min-height: auto;
+          padding-block: 3.6rem;
+        }
+
+        .brands-helix-band.brands-helix-compact .brands-helix-stage {
+          --pitch: 5.4rem;
+          --rx: clamp(7.5rem, 28cqi, 12.5rem);
+          --rz: 9.5rem;
+          --logo-base: 0.35;
+          height: 44rem;
         }
       }
     }

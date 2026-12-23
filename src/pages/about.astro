@@ -5,10 +5,7 @@ import "../styles/about.css";
 const title = "Alexis Morin - About";
 
 import BrandsHelix from "../components/BrandsHelix.astro";
-import aboutPortrait from "../images/about/aboutPortrait@2x.jpg";
 import rightChevron from "../images/rightChevron.svg";
-import myDesignProcess from "../images/about/my-design-process.jpg";
-import milano from "../images/about/milano@2x.jpg";
 import googlePlay from "../images/googlePlay.svg";
 import dotsName from "../images/about/side/dots-name.webp";
 import wechatUIKit from "../images/projects/side/wechat-ui-kit.jpg";
@@ -16,16 +13,21 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
 ---
 
 <Base title={title}>
-  <div class="content">
-    <section>
-      <div id="about-intro" class="multi-col" style="--gtc: 2fr 3fr">
-        <Image
-          src={aboutPortrait}
-          id="portrait"
-          style="width: 100%; height: auto;"
-          alt="Alexis Morin smiling wearing a blue shirt, with waved hair parted to the side, and a light beard."
-        />
-        <div>
+  <div class="content about-shell">
+    <div class="about-layout">
+      <aside class="about-character-col" aria-label="Interactive 3D character of Alexis Morin">
+        <div class="about-character-sticky">
+          <div
+            id="about-character-stage"
+            class="about-character-stage"
+            role="img"
+            aria-label="Interactive low-poly PlayStation 1 3D character of Alexis Morin"
+          ></div>
+        </div>
+      </aside>
+
+      <div class="about-main-col">
+        <section id="about-intro" data-anim-zone="intro">
           <h3 class="about">
             I'm a design engineer at{" "}
             <a href="https://www.autodesk.com" target="_blank">
@@ -50,220 +52,281 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
             Harman Kardon, Audi, Jaguar, Ford, and Lincoln. <br /> My work helps
             people reach goals they set out to accomplish.
           </p>
-        </div>
-      </div>
-      <div
-        id="contact-buttons"
-        class="multi-col"
-        style="--gtc: 1fr 1fr; --gap: 0.75em"
-      >
-        <a href="mailto:the.alexis.morin@gmail.com" class="aboutLink">
-          Say hi 👋
-          <Image src={rightChevron} alt="" role="presentation" />
-        </a>
-        <a
-          href="https://drive.google.com/file/d/0B6kD2rd16Ju7TnpIX3YxUjVuazQ/view?usp=sharing&resourcekey=0-praDD_YGhw-VVSrukOuJmw"
-          class="aboutLink"
-        >
-          Download my resumé
-          <Image src={rightChevron} role="presentation" alt="" />
-        </a>
-      </div>
-    </section>
-  </div>
-  <div class="content">
-    <section>
-      <h2>How I work</h2>
-      <Image
-        src={myDesignProcess}
-        style="width: 100%; height: auto;"
-        alt="Diagram of a design process with four quadrants: understand, experiment, build, release. A circle overlaid with the quadrants shows that the process is continuous."
-      />
-    </section>
-  </div>
-  <BrandsHelix />
-  <div class="content" id="about_facts_h">
-    <section>
-      <div class="multi-col" style="--gtc: 1fr 2fr; margin-bottom: 2em">
-        <Image
-          src={milano}
-          style="width: 100%; height: auto;"
-          alt="Alexis in 2020, speaking at a podium in Milan, announces the location for the Interaction 21 conference."
-        />
-        <div>
-          <h2>Contributions</h2>
-          <a href="https://apero-ux.com/" rel="noreferrer" target="_blank">
-            <h3>ApéroUX co-organizer</h3>
-          </a>
-          <h3>
-            <a
-              href="https://interaction21.ixda.org"
-              rel="noreferrer"
-              target="_blank"
-            >
-              Interaction Week 2021 Co-Chair
+          <div id="contact-buttons">
+            <a href="mailto:the.alexis.morin@gmail.com" class="aboutLink">
+              Say hi 👋
+              <Image src={rightChevron} alt="" role="presentation" />
             </a>
-          </h3>
-          <h3>
             <a
-              href="https://x.com/ixdamontreal"
-              rel="noreferrer"
-              target="_blank"
+              href="https://drive.google.com/file/d/0B6kD2rd16Ju7TnpIX3YxUjVuazQ/view?usp=sharing&resourcekey=0-praDD_YGhw-VVSrukOuJmw"
+              class="aboutLink"
             >
-              IxDA Local Leader for Montreal since 2018
+              Download my resumé
+              <Image src={rightChevron} role="presentation" alt="" />
             </a>
-          </h3>
+          </div>
+        </section>
+
+        <section id="how-i-work" aria-labelledby="how-i-work-heading">
+          <h2 id="how-i-work-heading">How I work</h2>
+          <p class="process-lead">
+            A continuous, user-centered cycle across four phases.
+          </p>
+
+          <article class="process-phase" data-anim-trigger="Dashboard,Aha">
+            <h3 class="process-phase-title">
+              Understand
+            </h3>
+            <ul class="process-steps" role="list">
+              <li class="process-step">
+                <h4>Problem / Challenge</h4>
+              </li>
+              <li class="process-step">
+                <h4>Research</h4>
+              </li>
+              <li class="process-step">
+                <h4>Define</h4>
+              </li>
+              <li class="process-step process-milestone">
+                <h4>Prioritize</h4>
+              </li>
+            </ul>
+          </article>
+
+          <article class="process-phase" data-anim-trigger="Notes">
+            <h3 class="process-phase-title">
+              Experiment
+            </h3>
+            <ul class="process-steps" role="list">
+              <li class="process-step">
+                <h4>Ideation</h4>
+              </li>
+              <li class="process-step">
+                <h4>Proposal</h4>
+              </li>
+              <li class="process-step">
+                <h4>Feedback</h4>
+              </li>
+              <li class="process-step">
+                <h4>Analysis</h4>
+              </li>
+              <li class="process-step process-milestone">
+                <h4>Approval</h4>
+              </li>
+            </ul>
+          </article>
+
+          <article class="process-phase" data-anim-trigger="Thinking,Magic">
+            <h3 class="process-phase-title">
+              Build
+            </h3>
+            <ul class="process-steps" role="list">
+              <li class="process-step">
+                <h4>Specs</h4>
+              </li>
+              <li class="process-step">
+                <h4>Dev Support</h4>
+              </li>
+              <li class="process-step">
+                <h4>Refine</h4>
+              </li>
+              <li class="process-step process-milestone">
+                <h4>Design QA</h4>
+              </li>
+            </ul>
+          </article>
+
+          <article class="process-phase" data-anim-trigger="Whiteboard">
+            <h3 class="process-phase-title">
+              Release
+            </h3>
+            <ul class="process-steps" role="list">
+              <li class="process-step">
+                <h4>Document / Share</h4>
+              </li>
+              <li class="process-step">
+                <h4>Deploy</h4>
+              </li>
+              <li class="process-step process-milestone">
+                <h4>Measure</h4>
+              </li>
+            </ul>
+          </article>
+        </section>
+
+        <div class="about-brands-wrap" data-anim-trigger="Showcase">
+          <BrandsHelix compact={true} />
         </div>
+
+        <section id="about_facts_h" data-anim-trigger="Talk">
+          <div class="about-facts-group">
+            <h2>Contributions</h2>
+            <a href="https://apero-ux.com/" rel="noreferrer" target="_blank">
+              <h3>ApéroUX co-organizer</h3>
+            </a>
+            <h3>
+              <a
+                href="https://interaction21.ixda.org"
+                rel="noreferrer"
+                target="_blank"
+              >
+                Interaction Week 2021 Co-Chair
+              </a>
+            </h3>
+            <h3>
+              <a
+                href="https://x.com/ixdamontreal"
+                rel="noreferrer"
+                target="_blank"
+              >
+                IxDA Local Leader for Montreal since 2018
+              </a>
+            </h3>
+          </div>
+
+          <div class="about-facts-group">
+            <h2>Talks, Podcasts &amp; Awards</h2>
+            <ul class="about-talks-list" role="list">
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://apero-ux.com/episode-19-vibecoding/"
+                  >
+                    Apéro-UX Podcast (2025)
+                  </a>
+                </strong>
+                <br /> Episode 19 "Vibecoding"
+              </li>
+              <li>
+                <strong>
+                  <a target="_blank" rel="noreferrer" href="https://lu.ma/az1drni5">
+                    Design Connect Montreal (2024)
+                  </a>
+                </strong>
+                <br /> Builder mindset: dancing between design &amp; engineering
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://uxpod.ca/2024/09/03/figma/"
+                  >
+                    UXPod (2024)
+                  </a>
+                </strong>
+                <br />
+                Qu&apos;est-ce qui se passe avec FIGMA
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://www.youtube.com/watch?v=iqgy2wka8Tk"
+                  >
+                    The Dev Morning Show (at night) (2023)
+                  </a>
+                </strong>
+                <br /> Removing Biases and Designing For Your User with Alexis
+                Morin, Design System Lead
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://open.spotify.com/episode/07c4o1eOWfQK771kT87hUS"
+                  >
+                    World-class Designer Podcast (2021)
+                  </a>
+                </strong>
+                <br /> Ep.14 Don't Take Shortcuts - Alex Morin
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://rosenfeldmedia.com/design-at-scale-2021/sponsors/compass/#tab=day-2"
+                  >
+                    Rosenfeld - Design at Scale (2021)
+                  </a>
+                </strong>
+                <br /> Space for Everyone: Reframing Accessibility Through a Wider
+                Lens
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://open.spotify.com/show/16SsOKOCt6i0ILlpn6tU57"
+                  >
+                    IxDA Stories - Host (2021)
+                  </a>
+                </strong>
+                <br /> The Interaction Design Association Podcast
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="http://www.dh.umu.se/en/uid-13/projects/projects/ixd/alexis-morin/"
+                  >
+                    UID Talks (2013)
+                  </a>
+                </strong>{" "}
+                lin'guage - Self-Directed Language Learning <br />
+                <i>Umeå, Sweden</i>
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="http://swissdesignnetwork.ch/symposia/disruptive-interaction"
+                  >
+                    Swiss Design Network (2012)
+                  </a>
+                </strong>{" "}
+                Disruptive interactions in blind gaming <br />
+                <i>Lugano, Switzerland</i>
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="http://www.mindtrek.org/"
+                  >
+                    Nokia Mindtrek Ubimedia awards (2011)
+                  </a>
+                </strong>{" "}
+                Honorable Mention for Service Design <br />
+                <i>Tampere, Finland</i>
+              </li>
+              <li>
+                <strong>
+                  <a
+                    target="_blank"
+                    rel="noreferrer"
+                    href="https://twitter.com/SIDeRIxD"
+                  >
+                    SIDeR (2011)
+                  </a>
+                </strong>{" "}
+                Why designers should learn to code <br />
+                <i>Copenhagen, Denmark</i>
+              </li>
+            </ul>
+          </div>
+        </section>
       </div>
-      <h2>Talks, Podcasts &amp; Awards</h2>
-      <div class="multi-col" style="--gtc: 1fr 2fr;">
-        <div></div>
-        <ul role="list">
-          <style is:inline>
-            @scope {
-              li {
-                margin-bottom: 0.75em;
-              }
-            }
-          </style>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://apero-ux.com/episode-19-vibecoding/"
-              >
-                Apéro-UX Podcast (2025)
-              </a>
-            </strong>
-            <br /> Episode 19 "Vibecoding"
-          </li>
-          <li>
-            <strong>
-              <a target="_blank" rel="noreferrer" href="https://lu.ma/az1drni5">
-                Design Connect Montreal (2024)
-              </a>
-            </strong>
-            <br /> Builder mindset: dancing between design & engineering
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://uxpod.ca/2024/09/03/figma/"
-              >
-                UXPod (2024)
-              </a>
-            </strong>
-            <br />
-            Qu&apos;est-ce qui se passe avec FIGMA
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://www.youtube.com/watch?v=iqgy2wka8Tk"
-              >
-                The Dev Morning Show (at night) (2023)
-              </a>
-            </strong>
-            <br /> Removing Biases and Designing For Your User with Alexis
-            Morin, Design System Lead
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://open.spotify.com/episode/07c4o1eOWfQK771kT87hUS"
-              >
-                World-class Designer Podcast (2021)
-              </a>
-            </strong>
-            <br /> Ep.14 Don't Take Shortcuts - Alex Morin
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://rosenfeldmedia.com/design-at-scale-2021/sponsors/compass/#tab=day-2"
-              >
-                Rosenfeld - Design at Scale (2021)
-              </a>
-            </strong>
-            <br /> Space for Everyone: Reframing Accessibility Through a Wider
-            Lens
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://open.spotify.com/show/16SsOKOCt6i0ILlpn6tU57"
-              >
-                IxDA Stories - Host (2021)
-              </a>
-            </strong>
-            <br /> The Interaction Design Association Podcast
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="http://www.dh.umu.se/en/uid-13/projects/projects/ixd/alexis-morin/"
-              >
-                UID Talks (2013)
-              </a>
-            </strong>{" "}
-            lin'guage - Self-Directed Language Learning <br />
-            <i>Umeå, Sweden</i>
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="http://swissdesignnetwork.ch/symposia/disruptive-interaction"
-              >
-                Swiss Design Network (2012)
-              </a>
-            </strong>{" "}
-            Disruptive interactions in blind gaming <br />
-            <i>Lugano, Switzerland</i>
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="http://www.mindtrek.org/"
-              >
-                Nokia Mindtrek Ubimedia awards (2011)
-              </a>
-            </strong>{" "}
-            Honorable Mention for Service Design <br />
-            <i>Tampere, Finland</i>
-          </li>
-          <li>
-            <strong>
-              <a
-                target="_blank"
-                rel="noreferrer"
-                href="https://twitter.com/SIDeRIxD"
-              >
-                SIDeR (2011)
-              </a>
-            </strong>{" "}
-            Why designers should learn to code <br />
-            <i>Copenhagen, Denmark</i>
-          </li>
-        </ul>
-      </div>
-    </section>
+    </div>
   </div>
   <div class="content" id="about_side_projects">
     <section>
@@ -401,6 +464,10 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
     </section>
   </div>
   <script>
+    import { initAboutCharacter } from "../scripts/character/about-character.js";
+
+    initAboutCharacter();
+
     const typewheelCard =
       document.querySelector<HTMLElement>(".typewheel-card");
     if (typewheelCard) {
