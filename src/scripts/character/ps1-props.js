@@ -489,19 +489,43 @@ function buildWhiteboard(sharedUniforms) {
   const legMat = createPS1PropMaterial({ color: 0x334155 }, sharedUniforms);
   const faceMat = createPS1PropMaterial({ map: boardTex, unlit: true }, sharedUniforms);
 
-  // Back/frame box
-  const frame = new THREE.Mesh(new THREE.BoxGeometry(boardW + 0.05, boardH + 0.05, 0.032), frameMat);
-  frame.position.set(0, boardCenterY, -0.008);
-  g.add(frame);
+  const bezel = 0.025;
+  const coreDepth = 0.028;
+  const bezelDepth = 0.034;
 
-  // Crisp dry-erase drawing face
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(boardW, boardH), faceMat);
-  face.position.set(0, boardCenterY, 0.011);
-  g.add(face);
+  // Single multi-material board core: +Z face renders canvas directly (zero coplanar backing z-fighting)
+  const boardCore = new THREE.Mesh(
+    new THREE.BoxGeometry(boardW, boardH, coreDepth),
+    [frameMat, frameMat, frameMat, frameMat, faceMat, frameMat]
+  );
+  boardCore.position.set(0, boardCenterY, 0);
+  g.add(boardCore);
 
-  // Marker tray along bottom
-  const tray = new THREE.Mesh(new THREE.BoxGeometry(boardW * 0.75, 0.022, 0.06), frameMat);
-  tray.position.set(0, -boardH * 0.5 - 0.018, 0.032);
+  // Non-overlapping perimeter bezel bars around the board edges
+  for (const sy of [-1, 1]) {
+    const hBar = new THREE.Mesh(
+      new THREE.BoxGeometry(boardW + bezel * 2, bezel, bezelDepth),
+      frameMat
+    );
+    hBar.position.set(0, boardCenterY + sy * (boardH * 0.5 + bezel * 0.5), 0);
+    g.add(hBar);
+  }
+  for (const sx of [-1, 1]) {
+    const vBar = new THREE.Mesh(
+      new THREE.BoxGeometry(bezel, boardH, bezelDepth),
+      frameMat
+    );
+    vBar.position.set(sx * (boardW * 0.5 + bezel * 0.5), boardCenterY, 0);
+    g.add(vBar);
+  }
+
+  // Marker tray flush against the front face of the bottom bezel bar
+  const trayDepth = 0.054;
+  const tray = new THREE.Mesh(
+    new THREE.BoxGeometry(boardW * 0.75, 0.022, trayDepth),
+    frameMat
+  );
+  tray.position.set(0, boardCenterY - (boardH * 0.5 + bezel * 0.5), bezelDepth * 0.5 + trayDepth * 0.5);
   g.add(tray);
 
   // Two easel stand legs extending down to floor (since board sits at y=1.22, legs reach -1.22)

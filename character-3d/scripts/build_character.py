@@ -6,9 +6,9 @@ Builds:
   - Non-overlapping semantic UV atlas (higher texel density on head/face)
   - 512x512 -> 256x256 supersampled multi-view orthographic photo projection baker
   - 22-bone humanoid armature with explicit smooth normalized skin weights
-  - 6 seamlessly looping friendly animations with analytical 2-bone leg IK foot grounding:
-      Idle, Wave, Thinking, Crouching, Waiting, ArmSwing
-  - Saves .blend, exports .glb (NearestFilter texture, skins, all 6 Actions)
+  - 12 seamlessly looping friendly animations with analytical 2-bone leg IK foot grounding:
+      Idle, Wave, Thinking, Waiting, ArmSwing, Dashboard, Aha, Notes, Whiteboard, Magic, Talk, Showcase
+  - Saves .blend, exports .glb (NearestFilter texture, skins, all 12 Actions)
   - Renders inspection sheets: turnaround.png, wireframe.png, uv_layout.png, poses_sheet.png
 """
 
@@ -31,9 +31,12 @@ RENDER_DIR = os.path.join(BASE_DIR, "renders")
 EXPORT_DIR = os.path.join(BASE_DIR, "export")
 BLEND_PATH = os.path.join(BASE_DIR, "alexis_ps1.blend")
 GLB_PATH = os.path.join(EXPORT_DIR, "alexis_ps1.glb")
+ANIM_GLB_PATH = os.path.join(EXPORT_DIR, "alexis_ps1_animations.glb")
 ALBEDO_512_PATH = os.path.join(TEX_DIR, "alexis_ps1_albedo_512.png")
 ALBEDO_256_PATH = os.path.join(TEX_DIR, "alexis_ps1_albedo.png")
 UV_LAYOUT_PATH = os.path.join(RENDER_DIR, "uv_layout.png")
+
+INITIAL_ANIMATIONS = ("Idle", "Wave")
 
 for d in (TEX_DIR, RENDER_DIR, EXPORT_DIR):
     os.makedirs(d, exist_ok=True)
@@ -1463,8 +1466,10 @@ def apply_pose(arm_obj, rest_mats, rest_heads, rest_tails, params):
 
 def keyframe_all_bones(arm_obj, frame):
     for pb in arm_obj.pose.bones:
+        if pb.name == "Root":
+            continue
         pb.keyframe_insert(data_path="rotation_quaternion", frame=frame)
-        if pb.name in ("Root", "Hips"):
+        if pb.name == "Hips":
             pb.keyframe_insert(data_path="location", frame=frame)
 
 
@@ -1573,30 +1578,7 @@ def build_animations(arm_obj):
             "foot_R": (-0.130, 0.002, 0.125),
         }
 
-    # 4. Crouching (90 frames / 3.0s): friendly deep squat, feet flat on ground via 2-bone IK
-    def pose_crouching(t):
-        a = t * 2.0 * math.pi
-        bounce = math.sin(a * 2.0)
-        return {
-            "hips_loc": (0.0, 0.095, -0.365 + 0.022 * bounce),
-            "hips_rot": (16.0 + 2.0 * bounce, 0.0, 0.0),
-            "spine_rot": (14.0 + 1.5 * bounce, 0.0, 0.0),
-            "chest_rot": (10.0, 0.0, 0.0),
-            "neck_rot": (-14.0, 0.0, 0.0),
-            "head_rot": (-22.0 - 2.0 * bounce, 4.0 * math.sin(a), 5.0 * math.sin(a)),
-            # Hands resting comfortably forward near knees
-            "arm_L": ((0.22, -0.55, -0.80), (-0.10, -0.78, -0.62), (-0.12, -0.72, -0.68), 0.0),
-            "arm_R": ((-0.22, -0.55, -0.80), (0.10, -0.78, -0.62), (0.12, -0.72, -0.68), 0.0),
-            "arms_follow_chest": False,
-            "foot_L": (0.165, 0.018, 0.125),
-            "foot_R": (-0.165, 0.018, 0.125),
-            "pole_L": (0.45, -1.0, 0.0),
-            "pole_R": (-0.45, -1.0, 0.0),
-            "foot_yaw_L": -14.0,
-            "foot_yaw_R": 14.0,
-        }
-
-    # 5. Waiting (108 frames / 3.6s): friendly clasped hands in front + gentle sway & toe-tap!
+    # 4. Waiting (108 frames / 3.6s): friendly clasped hands in front + gentle sway & toe-tap!
     def pose_waiting(t):
         a = t * 2.0 * math.pi
         tap = max(0.0, math.sin(a * 4.0))
@@ -1907,19 +1889,18 @@ def build_animations(arm_obj):
             "foot_yaw_R": 6.0,
         }
 
-    make_action("Idle", 96, pose_idle)
-    make_action("Wave", 72, pose_wave)
-    make_action("Thinking", 120, pose_thinking)
-    make_action("Crouching", 90, pose_crouching)
-    make_action("Waiting", 108, pose_waiting)
-    make_action("ArmSwing", 84, pose_armswing)
-    make_action("Dashboard", 108, pose_dashboard)
-    make_action("Aha", 90, pose_aha)
-    make_action("Notes", 108, pose_notes)
-    make_action("Whiteboard", 144, pose_whiteboard)
-    make_action("Magic", 108, pose_magic)
-    make_action("Talk", 108, pose_talk)
-    make_action("Showcase", 78, pose_showcase)
+    make_action("Idle", 97, pose_idle)
+    make_action("Wave", 73, pose_wave)
+    make_action("Thinking", 121, pose_thinking)
+    make_action("Waiting", 109, pose_waiting)
+    make_action("ArmSwing", 85, pose_armswing)
+    make_action("Dashboard", 109, pose_dashboard)
+    make_action("Aha", 91, pose_aha)
+    make_action("Notes", 109, pose_notes)
+    make_action("Whiteboard", 145, pose_whiteboard)
+    make_action("Magic", 109, pose_magic)
+    make_action("Talk", 109, pose_talk)
+    make_action("Showcase", 79, pose_showcase)
 
     # Set NLA tracks cleanly so glTF exporter picks up every single Action deterministically
     arm_obj.animation_data.action = actions["Idle"][0]
@@ -1932,6 +1913,20 @@ def build_animations(arm_obj):
         track.mute = True  # Mute while rendering single poses via active action
 
     return actions, (rest_mats, rest_heads, rest_tails)
+
+
+def set_nla_tracks(arm_obj, actions, track_names, mute=False):
+    nla_tracks = arm_obj.animation_data.nla_tracks
+    while len(nla_tracks) > 0:
+        nla_tracks.remove(nla_tracks[0])
+    for name in track_names:
+        act, n_frames = actions[name]
+        track = nla_tracks.new()
+        track.name = name
+        strip = track.strips.new(name, 1, act)
+        strip.action_frame_start = 1
+        strip.action_frame_end = n_frames
+        track.mute = mute
 
 
 # ---------------------------------------------------------------------------
@@ -2092,20 +2087,20 @@ def render_verification_sheets(scene, mesh_obj, arm_obj, actions):
     mesh_obj.data.materials.pop(index=1)
     bpy.data.materials.remove(wmat)
 
-    # 3. Poses contact sheet (3x2 grid of all 6 animations at peak frames)
+    # 3. Poses contact sheet (3x2 grid of non-prop animations at peak frames)
     pose_specs = [
         ("Idle", 24, (1.1, -3.35, 1.00)),
         ("Wave", 14, (0.9, -3.35, 1.02)),
         ("Thinking", 32, (1.25, -3.15, 1.08)),
-        ("Crouching", 25, (1.65, -3.10, 0.88)),
         ("Waiting", 18, (1.15, -3.35, 1.00)),
         ("ArmSwing", 12, (1.30, -3.35, 1.02)),
+        ("Showcase", 39, (0.0, -3.45, 1.05)),
     ]
     pose_paths = []
     for idx, (aname, fnum, cam_loc) in enumerate(pose_specs):
         arm_obj.animation_data.action = actions[aname][0]
         scene.frame_set(fnum)
-        point_camera(cam_obj, cam_loc, (0.0, 0.0, 0.84 if aname == "Crouching" else 0.90))
+        point_camera(cam_obj, cam_loc, (0.0, 0.0, 0.90))
         pose_paths.append(render_to(f"tmp_p{idx}.png"))
     make_contact_sheet(pose_paths, 3, 2, os.path.join(RENDER_DIR, "poses_sheet.png"))
 
@@ -2173,22 +2168,22 @@ def main():
     arm_obj = create_armature()
     bind_and_weight_mesh(mesh_obj, arm_obj, part_names)
 
-    print("[anim] Building 6 friendly looping skeletal animations...")
+    print("[anim] Building 12 friendly looping skeletal animations...")
     actions, _ = build_animations(arm_obj)
 
-    # Save .blend before export
+    # Save .blend with all 12 NLA tracks (muted)
+    set_nla_tracks(arm_obj, actions, list(actions.keys()), mute=True)
+    arm_obj.animation_data.action = actions["Idle"][0]
     bpy.ops.wm.save_as_mainfile(filepath=BLEND_PATH)
     print("[save] Saved:", BLEND_PATH)
 
-    # Export GLB with all 6 actions
+    # 1. Export base GLB with mesh, 128x128 WebP texture, and only Idle + Wave
+    set_nla_tracks(arm_obj, actions, INITIAL_ANIMATIONS, mute=False)
+    arm_obj.animation_data.action = None
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.select_set(True)
     mesh_obj.select_set(True)
     bpy.context.view_layer.objects.active = arm_obj
-    # Unmute NLA tracks for clean export
-    for tr in arm_obj.animation_data.nla_tracks:
-        tr.mute = False
-    arm_obj.animation_data.action = None
 
     bpy.ops.export_scene.gltf(
         filepath=GLB_PATH,
@@ -2200,15 +2195,49 @@ def main():
         export_animations=True,
         export_animation_mode="NLA_TRACKS",
         export_materials="EXPORT",
-        export_image_format="AUTO",
+        export_image_format="WEBP",
+        export_image_quality=88,
+        export_image_webp_fallback=False,
         export_frame_range=False,
+        export_force_sampling=True,
+        export_frame_step=3,
+        export_optimize_animation_size=True,
+        export_optimize_animation_keep_anim_armature=True,
         export_nla_strips=True,
     )
-    print("[export] Exported GLB:", GLB_PATH, f"({os.path.getsize(GLB_PATH)/1024:.1f} KB)")
+    print("[export] Exported base GLB:", GLB_PATH, f"({os.path.getsize(GLB_PATH)/1024:.1f} KB)")
 
-    # Mute NLA tracks again for individual pose rendering
-    for tr in arm_obj.animation_data.nla_tracks:
-        tr.mute = True
+    # 2. Export remaining 10 animations bundled into a single animation-only GLB
+    extra_names = [name for name in actions.keys() if name not in INITIAL_ANIMATIONS]
+    set_nla_tracks(arm_obj, actions, extra_names, mute=False)
+    arm_obj.animation_data.action = None
+
+    bpy.ops.object.select_all(action="DESELECT")
+    arm_obj.select_set(True)
+    bpy.context.view_layer.objects.active = arm_obj
+
+    bpy.ops.export_scene.gltf(
+        filepath=ANIM_GLB_PATH,
+        export_format="GLB",
+        use_selection=True,
+        export_yup=True,
+        export_apply=False,
+        export_skins=True,
+        export_animations=True,
+        export_animation_mode="NLA_TRACKS",
+        export_materials="NONE",
+        export_image_format="NONE",
+        export_frame_range=False,
+        export_force_sampling=True,
+        export_frame_step=3,
+        export_optimize_animation_size=True,
+        export_optimize_animation_keep_anim_armature=True,
+        export_nla_strips=True,
+    )
+    print(f"[export] Exported animation bundle GLB: {ANIM_GLB_PATH} ({os.path.getsize(ANIM_GLB_PATH)/1024:.1f} KB)")
+
+    # Restore all 12 NLA tracks muted for individual pose rendering
+    set_nla_tracks(arm_obj, actions, list(actions.keys()), mute=True)
 
     print("[render] Rendering verification sheets (Cycles CPU)...")
     render_verification_sheets(scene, mesh_obj, arm_obj, actions)

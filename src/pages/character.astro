@@ -152,6 +152,10 @@
         color: var(--pill-active-text);
       }
 
+      button[data-loading="true"] {
+        opacity: 0.6;
+      }
+
       .bg-swatches {
         display: inline-flex;
         align-items: center;
@@ -217,10 +221,9 @@
         <button type="button" data-anim="Idle" aria-pressed="true" title="Key 1">Idle</button>
         <button type="button" data-anim="Wave" aria-pressed="false" title="Key 2">Wave</button>
         <button type="button" data-anim="Thinking" aria-pressed="false" title="Key 3">Thinking</button>
-        <button type="button" data-anim="Crouching" aria-pressed="false" title="Key 4">Crouching</button>
-        <button type="button" data-anim="Waiting" aria-pressed="false" title="Key 5">Waiting</button>
-        <button type="button" data-anim="ArmSwing" aria-pressed="false" title="Key 6">Arm Swing</button>
-        <button type="button" data-anim="Showcase" aria-pressed="false" title="Key S">Showcase</button>
+        <button type="button" data-anim="Waiting" aria-pressed="false" title="Key 4">Waiting</button>
+        <button type="button" data-anim="ArmSwing" aria-pressed="false" title="Key 5">Arm Swing</button>
+        <button type="button" data-anim="Showcase" aria-pressed="false" title="Key 6 or S">Showcase</button>
       </div>
       <div class="controls-row">
         <button type="button" data-anim="Dashboard" aria-pressed="false" title="Key 7">Dashboard</button>
@@ -262,6 +265,17 @@
       const setActiveAnimUI = (name: string) => {
         for (const btn of animButtons) {
           btn.setAttribute("aria-pressed", String(btn.dataset.anim === name));
+          btn.removeAttribute("data-loading");
+        }
+      };
+
+      const setLoadingAnimUI = (name: string) => {
+        for (const btn of animButtons) {
+          if (btn.dataset.anim === name) {
+            btn.setAttribute("data-loading", "true");
+          } else {
+            btn.removeAttribute("data-loading");
+          }
         }
       };
 
@@ -295,6 +309,7 @@
               if (currentAnimation) setActiveAnimUI(currentAnimation);
             },
             onAnimationChange: setActiveAnimUI,
+            onAnimationLoading: setLoadingAnimUI,
           });
         } catch (err) {
           console.error("Failed to mount PS1 character:", err);

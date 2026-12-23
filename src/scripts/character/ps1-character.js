@@ -4,11 +4,11 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { createPS1PropManager } from "./ps1-props.js";
 
 const DEFAULT_GLB_URL = "/character/alexis_ps1.glb";
+const DEFAULT_ANIMATIONS_GLB_URL = "/character/alexis_ps1_animations.glb";
 const ANIMATION_ORDER = [
   "Idle",
   "Wave",
   "Thinking",
-  "Crouching",
   "Waiting",
   "ArmSwing",
   "Dashboard",
@@ -19,6 +19,101 @@ const ANIMATION_ORDER = [
   "Talk",
   "Showcase",
 ];
+
+function yieldToMain() {
+  if ("scheduler" in window && "yield" in window.scheduler) {
+    return window.scheduler.yield();
+  }
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function scheduleBackground(fn, signal) {
+  if (signal?.aborted) return Promise.resolve();
+  if ("scheduler" in window && "postTask" in window.scheduler) {
+    return window.scheduler
+      .postTask(fn, { priority: "background", signal })
+      .catch((err) => {
+        if (err?.name !== "AbortError") throw err;
+      });
+  }
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      Promise.resolve().then(fn).then(resolve, reject);
+    };
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(run, { timeout: 1500 });
+      signal?.addEventListener("abort", () => {
+        window.cancelIdleCallback(id);
+        resolve();
+      }, { once: true });
+    } else {
+      const id = setTimeout(run, 0);
+      signal?.addEventListener("abort", () => {
+        clearTimeout(id);
+        resolve();
+      }, { once: true });
+    }
+  });
+}
+
+function waitForFCP(signal) {
+  if (signal?.aborted) return Promise.resolve();
+  const waitPaint = new Promise((resolve) => {
+    if (
+      typeof performance !== "undefined" &&
+      performance.getEntriesByName?.("first-contentful-paint").length > 0
+    ) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let observer = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      observer?.disconnect();
+      resolve();
+    };
+    const timer = setTimeout(finish, 1500);
+    signal?.addEventListener("abort", finish, { once: true });
+    if (typeof PerformanceObserver !== "undefined") {
+      try {
+        observer = new PerformanceObserver((list) => {
+          if (list.getEntriesByName("first-contentful-paint").length > 0) {
+            finish();
+          }
+        });
+        observer.observe({ type: "paint", buffered: true });
+      } catch {
+        // Fallback timeout above handles unsupported paint observation
+      }
+    } else {
+      finish();
+    }
+  });
+
+  const waitTwoFrames = () =>
+    new Promise((resolve) => {
+      if (signal?.aborted) {
+        resolve();
+        return;
+      }
+      requestAnimationFrame(() => {
+        if (signal?.aborted) {
+          resolve();
+          return;
+        }
+        requestAnimationFrame(resolve);
+      });
+    });
+
+  return waitPaint.then(waitTwoFrames);
+}
 
 // Authentic PS1 4x4 Bayer ordered dithering + 15-bit RGB555 quantization pass
 const PS1_POST_VERT = /* glsl */ `
@@ -183,6 +278,8 @@ export async function mountPS1Character(container, options = {}) {
 
   const {
     glbUrl = DEFAULT_GLB_URL,
+    animationsGlbUrl = DEFAULT_ANIMATIONS_GLB_URL,
+    lazyLoadAnimations = true,
     initialAnimation = "Idle",
     pixelHeight = 270,
     snapHeight = 180,
@@ -193,11 +290,14 @@ export async function mountPS1Character(container, options = {}) {
     wireframe = false,
     onReady,
     onAnimationChange,
+    onAnimationLoading,
+    onAnimationLoaded,
   } = options;
 
   let disposed = false;
   let ps1Active = ps1Enabled;
   let wireframeActive = wireframe;
+  const lazyAbort = new AbortController();
 
   const prefersReducedMotion =
     typeof window !== "undefined" &&
@@ -426,24 +526,80 @@ export async function mountPS1Character(container, options = {}) {
   // AnimationMixer setup
   const mixer = new THREE.AnimationMixer(modelRoot);
   const actionsMap = new Map();
-  for (const clip of gltf.animations) {
+  let externalLoaded = false;
+  let externalLoadPromise = null;
+
+  const registerClip = (clip) => {
     const action = mixer.clipAction(clip);
     action.setLoop(THREE.LoopRepeat, Infinity);
     action.clampWhenFinished = false;
     actionsMap.set(clip.name, action);
+    return action;
+  };
+
+  for (const clip of gltf.animations) {
+    registerClip(clip);
   }
 
-  const availableAnims = ANIMATION_ORDER.filter((n) => actionsMap.has(n));
-  for (const k of actionsMap.keys()) {
-    if (!availableAnims.includes(k)) availableAnims.push(k);
-  }
+  const syncAvailableAnims = () => {
+    const ordered = ANIMATION_ORDER.filter((n) => actionsMap.has(n));
+    for (const k of actionsMap.keys()) {
+      if (!ordered.includes(k)) ordered.push(k);
+    }
+    return ordered;
+  };
+  let availableAnims = syncAvailableAnims();
+
+  const loadExternalAnimations = ({ priority = "low" } = {}) => {
+    if (externalLoaded) return Promise.resolve(true);
+    if (!animationsGlbUrl || disposed) return Promise.resolve(false);
+    if (externalLoadPromise) return externalLoadPromise;
+
+    externalLoadPromise = (async () => {
+      try {
+        const res = await fetch(animationsGlbUrl, {
+          priority,
+          signal: lazyAbort.signal,
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} loading animation bundle`);
+        }
+        const buffer = await res.arrayBuffer();
+        if (disposed || lazyAbort.signal.aborted) return false;
+        if (priority === "low") {
+          await yieldToMain();
+          if (disposed || lazyAbort.signal.aborted) return false;
+        }
+        const animGltf = await loader.parseAsync(buffer, "");
+        if (disposed || lazyAbort.signal.aborted) return false;
+        const clips = animGltf.animations || [];
+        const loadedNames = [];
+        for (const clip of clips) {
+          registerClip(clip);
+          loadedNames.push(clip.name);
+        }
+        externalLoaded = true;
+        availableAnims = syncAvailableAnims();
+        onAnimationLoaded?.(loadedNames);
+        return true;
+      } catch (err) {
+        if (err?.name !== "AbortError") {
+          console.warn("Failed to lazy-load animation bundle:", err);
+        }
+        return false;
+      } finally {
+        externalLoadPromise = null;
+      }
+    })();
+
+    return externalLoadPromise;
+  };
 
   let currentName = null;
   let currentAction = null;
+  let requestedName = null;
 
-  const setAnimation = (name, fadeSec = 0.28) => {
-    const nextAction = actionsMap.get(name);
-    if (!nextAction) return false;
+  const activateAnimation = (name, nextAction, fadeSec) => {
     if (currentName === name) return true;
 
     nextAction.reset();
@@ -459,6 +615,24 @@ export async function mountPS1Character(container, options = {}) {
     propManager.setAnimation(name);
     onAnimationChange?.(name);
     return true;
+  };
+
+  const setAnimation = (name, fadeSec = 0.28) => {
+    requestedName = name;
+    const nextAction = actionsMap.get(name);
+    if (nextAction) {
+      return activateAnimation(name, nextAction, fadeSec);
+    }
+    if (animationsGlbUrl && !externalLoaded) {
+      onAnimationLoading?.(name);
+      loadExternalAnimations({ priority: "high" }).then((ok) => {
+        if (!ok || disposed || requestedName !== name) return;
+        const loaded = actionsMap.get(name);
+        if (loaded) activateAnimation(name, loaded, fadeSec);
+      });
+      return true;
+    }
+    return false;
   };
 
   const startAnim = actionsMap.has(initialAnimation)
@@ -533,8 +707,17 @@ export async function mountPS1Character(container, options = {}) {
     currentAnimation: currentName,
   });
 
+  // Nonblocking background prefetch of remaining animations strictly after FCP
+  if (lazyLoadAnimations && animationsGlbUrl) {
+    waitForFCP(lazyAbort.signal).then(() => {
+      if (disposed || lazyAbort.signal.aborted || externalLoaded) return;
+      scheduleBackground(() => loadExternalAnimations({ priority: "low" }), lazyAbort.signal);
+    });
+  }
+
   const dispose = () => {
     disposed = true;
+    lazyAbort.abort();
     cancelAnimationFrame(rafId);
     resizeObs.disconnect();
     renderer.domElement.removeEventListener("pointerdown", onPointerDown);
@@ -572,6 +755,8 @@ export async function mountPS1Character(container, options = {}) {
 
   return {
     setAnimation,
+    loadAnimations: () => loadExternalAnimations({ priority: "high" }),
+    isAnimationLoaded: (name) => actionsMap.has(name),
     setWireframe,
     setPS1Enabled,
     resetView,
