@@ -292,6 +292,7 @@ export async function mountPS1Character(container, options = {}) {
     cameraTarget = [-0.04, 0.80, 0],
     cameraPosition = [0.36, 1.18, 4.75],
     minVisibleWidth = 0,
+    animationBounds = null,
     onReady,
     onAnimationChange,
     onAnimationLoading,
@@ -395,17 +396,44 @@ export async function mountPS1Character(container, options = {}) {
   controls.target.copy(defaultTarget);
   controls.update();
 
-  const applyFramedCamera = (aspect) => {
-    if (minVisibleWidth > 0) {
+  let currentName = null;
+  let isTransitioningFraming = false;
+  const targetControlsTarget = defaultTarget.clone();
+  const targetCameraPos = defaultCamPos.clone();
+
+  const applyFramedCamera = (aspect, animName = null, immediate = true) => {
+    const bounds = animationBounds?.[animName] || animationBounds?.default || null;
+    let desiredTargetX = defaultTarget.x;
+    let neededDist = baseDist;
+
+    if (bounds) {
+      const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
+      const hTan = Math.max(Math.tan(vFovHalf) * aspect, 0.1);
+      const spanW = bounds.maxX - bounds.minX;
+      neededDist = Math.max(baseDist, (spanW * 0.5) / hTan);
+      const actualHalfW = neededDist * hTan;
+      desiredTargetX = THREE.MathUtils.clamp(
+        defaultTarget.x,
+        bounds.maxX - actualHalfW,
+        bounds.minX + actualHalfW
+      );
+    } else if (minVisibleWidth > 0) {
       const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
       const hTan = Math.tan(vFovHalf) * aspect;
-      const neededDist = Math.max(baseDist, (minVisibleWidth * 0.5) / Math.max(hTan, 0.1));
-      camera.position.copy(defaultTarget).addScaledVector(baseDir, neededDist);
-    } else {
-      camera.position.copy(defaultCamPos);
+      neededDist = Math.max(baseDist, (minVisibleWidth * 0.5) / Math.max(hTan, 0.1));
     }
-    controls.target.copy(defaultTarget);
-    controls.update();
+
+    targetControlsTarget.set(desiredTargetX, defaultTarget.y, defaultTarget.z);
+    targetCameraPos.copy(targetControlsTarget).addScaledVector(baseDir, neededDist);
+
+    if (immediate) {
+      isTransitioningFraming = false;
+      controls.target.copy(targetControlsTarget);
+      camera.position.copy(targetCameraPos);
+      controls.update();
+    } else {
+      isTransitioningFraming = true;
+    }
   };
 
   // Shared PS1 uniforms
@@ -453,8 +481,8 @@ export async function mountPS1Character(container, options = {}) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
 
-    if (minVisibleWidth > 0 && !userOrbited) {
-      applyFramedCamera(aspect);
+    if ((animationBounds || minVisibleWidth > 0) && !userOrbited) {
+      applyFramedCamera(aspect, currentName, true);
     }
 
     if (ps1Active) {
@@ -489,6 +517,7 @@ export async function mountPS1Character(container, options = {}) {
 
   const onPointerDown = () => {
     userOrbited = true;
+    isTransitioningFraming = false;
     container.style.cursor = "grabbing";
   };
   const onPointerUp = () => {
@@ -496,7 +525,7 @@ export async function mountPS1Character(container, options = {}) {
   };
   const resetView = () => {
     userOrbited = false;
-    applyFramedCamera(camera.aspect);
+    applyFramedCamera(camera.aspect, currentName, true);
   };
 
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
@@ -623,7 +652,6 @@ export async function mountPS1Character(container, options = {}) {
     return externalLoadPromise;
   };
 
-  let currentName = null;
   let currentAction = null;
   let requestedName = null;
 
@@ -640,6 +668,9 @@ export async function mountPS1Character(container, options = {}) {
     }
     currentAction = nextAction;
     currentName = name;
+    if (animationBounds && !userOrbited) {
+      applyFramedCamera(camera.aspect, name, fadeSec === 0);
+    }
     propManager.setAnimation(name);
     onAnimationChange?.(name);
     return true;
@@ -708,6 +739,20 @@ export async function mountPS1Character(container, options = {}) {
       currentAction ? currentAction.time : 0,
       currentAction ? currentAction.getClip().duration : 1
     );
+
+    if (isTransitioningFraming && !userOrbited) {
+      const alpha = 1 - Math.exp(-7 * dt);
+      controls.target.lerp(targetControlsTarget, alpha);
+      camera.position.lerp(targetCameraPos, alpha);
+      if (
+        controls.target.distanceToSquared(targetControlsTarget) < 1e-5 &&
+        camera.position.distanceToSquared(targetCameraPos) < 1e-5
+      ) {
+        controls.target.copy(targetControlsTarget);
+        camera.position.copy(targetCameraPos);
+        isTransitioningFraming = false;
+      }
+    }
 
     controls.update();
 

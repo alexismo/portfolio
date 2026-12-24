@@ -304,7 +304,7 @@
             initialAnimation: "Idle",
             ps1Enabled: ps1On,
             wireframe: wireOn,
-            onReady: ({ currentAnimation }) => {
+            onReady: ({ currentAnimation }: { currentAnimation?: string | null }) => {
               loadingLabel?.classList.add("hidden");
               if (currentAnimation) setActiveAnimUI(currentAnimation);
             },

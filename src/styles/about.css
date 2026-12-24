@@ -28,7 +28,7 @@
 }
 
 .about-character-stage {
-  --stage-bleed: clamp(0px, calc((100vw - 1120px) / 2), 130px);
+  --stage-bleed: clamp(16px, calc((100vw - 1120px) / 2), 130px);
   width: calc(100% + var(--stage-bleed) * 2);
   margin-inline: calc(var(--stage-bleed) * -1);
   height: min(88svh, 740px);
@@ -52,6 +52,8 @@
 
 #about-intro {
   font-size: 113%;
+  min-height: calc(100svh - 160px);
+  align-content: center;
 }
 
 #about-intro h3,
@@ -248,7 +250,12 @@ a.aboutLink:focus-visible {
   container-name: typewheel-card;
   display: grid;
   grid-template-columns: 50% 50%;
-  background: radial-gradient(circle at 12% 8%, #6d6d6d 0%, #484848 45%, #161616 100%);
+  background: radial-gradient(
+    circle at 12% 8%,
+    #6d6d6d 0%,
+    #484848 45%,
+    #161616 100%
+  );
 }
 
 .typewheel-info {
@@ -392,10 +399,12 @@ a.aboutLink:focus-visible {
   overflow: clip;
   container-type: inline-size;
   container-name: dots-card;
-  background: radial-gradient(ellipse 75% 75% at 68% 35%,
-      #2f2f2f 0%,
-      #1a1a1a 50%,
-      #060606 100%);
+  background: radial-gradient(
+    ellipse 75% 75% at 68% 35%,
+    #2f2f2f 0%,
+    #1a1a1a 50%,
+    #060606 100%
+  );
 }
 
 .dots-scene {
@@ -409,11 +418,13 @@ a.aboutLink:focus-visible {
   inset: 0;
   z-index: 2;
   pointer-events: none;
-  background: linear-gradient(90deg,
-      #030303 0%,
-      rgb(3 3 3 / 0.94) 24%,
-      rgb(3 3 3 / 0.58) 40%,
-      rgb(3 3 3 / 0) 58%);
+  background: linear-gradient(
+    90deg,
+    #030303 0%,
+    rgb(3 3 3 / 0.94) 24%,
+    rgb(3 3 3 / 0.58) 40%,
+    rgb(3 3 3 / 0) 58%
+  );
 }
 
 .dots-overlay {

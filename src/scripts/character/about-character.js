@@ -8,8 +8,6 @@ const MAX_REST_MS = 8000;
 const CYCLE_DURATIONS_MS = {
   Dashboard: 4000,
   Aha: 3400,
-  Thinking: 4200,
-  Magic: 4200,
 };
 
 export async function initAboutCharacter() {
@@ -28,6 +26,13 @@ export async function initAboutCharacter() {
       minVisibleWidth: 1.15,
       cameraTarget: [-0.11, 0.96, 0],
       cameraPosition: [0.16, 1.18, 4.44],
+      animationBounds: {
+        default: { minX: -0.60, maxX: 0.48 },
+        Wave: { minX: -0.64, maxX: 0.44 },
+        Dashboard: { minX: -1.18, maxX: 0.42 },
+        Whiteboard: { minX: -1.28, maxX: 0.42 },
+        Showcase: { minX: -0.58, maxX: 0.62 },
+      },
     });
   } catch (err) {
     console.error("Failed to mount PS1 character on /about:", err);

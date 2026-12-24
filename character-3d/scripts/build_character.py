@@ -1862,7 +1862,7 @@ def build_animations(arm_obj):
         pulse = math.sin(a * 2.0)
         bounce = pulse * 0.009
         return {
-            "hips_loc": (0.024, -0.008, -0.018 + bounce),
+            "hips_loc": (-0.236, -0.008, -0.018 + bounce),
             "hips_rot": (0.0, 0.0, 6.0),
             "spine_rot": (0.0, 0.0, 5.0),
             "chest_rot": (-2.0, 0.0, 12.0),
@@ -1883,8 +1883,8 @@ def build_animations(arm_obj):
                 12.0,
             ),
             "arms_follow_chest": False,
-            "foot_L": (0.145, 0.010, 0.125),
-            "foot_R": (-0.132, 0.022, 0.125),
+            "foot_L": (-0.115, 0.010, 0.125),
+            "foot_R": (-0.392, 0.022, 0.125),
             "foot_yaw_L": -16.0,
             "foot_yaw_R": 6.0,
         }
