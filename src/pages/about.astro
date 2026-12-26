@@ -10,6 +10,8 @@ import googlePlay from "../images/googlePlay.svg";
 import dotsName from "../images/about/side/dots-name.webp";
 import wechatUIKit from "../images/projects/side/wechat-ui-kit.jpg";
 import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badges.png";
+import skinWinterImg from "../images/character/skin-winter.png";
+import skinSummerImg from "../images/character/skin-summer.png";
 ---
 
 <Base title={title}>
@@ -23,8 +25,11 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
           <div
             id="about-character-stage"
             class="about-character-stage"
-            role="img"
-            aria-label="Interactive low-poly PlayStation 1 3D character of Alexis Morin"
+            role="button"
+            tabindex="0"
+            aria-haspopup="dialog"
+            aria-controls="character-skin-dialog"
+            aria-label="Interactive 3D character of Alexis Morin — click to change outfit"
           ></div>
         </div>
       </aside>
@@ -542,6 +547,68 @@ import dribbbleFlagGlobe from "../images/projects/side/dribbble-flag-globe-badge
       </div>
     </section>
   </div>
+
+  <dialog
+    id="character-skin-dialog"
+    class="character-modal"
+    closedby="any"
+    aria-labelledby="character-modal-title"
+  >
+    <div class="character-modal-inner">
+      <header class="character-modal-header">
+        <h1 id="character-modal-title" class="character-modal-title">
+          Choose a skin
+        </h1>
+        <p class="character-modal-hint">Drag to rotate</p>
+      </header>
+
+      <div class="character-modal-stage-slot"></div>
+
+      <div class="character-skin-chips" role="group" aria-label="Character skins">
+        <button
+          type="button"
+          class="character-skin-chip is-active"
+          data-skin="winter"
+          data-glb="/character/alexis_ps1.glb"
+          aria-pressed="true"
+        >
+          <span class="character-skin-chip-thumb">
+            <Image
+              src={skinWinterImg}
+              width={96}
+              densities={[1, 2]}
+              alt=""
+              role="presentation"
+            />
+          </span>
+          <span class="character-skin-chip-label">Winter</span>
+        </button>
+        <button
+          type="button"
+          class="character-skin-chip"
+          data-skin="summer"
+          data-glb="/character/alexis_ps1_summer.glb"
+          aria-pressed="false"
+        >
+          <span class="character-skin-chip-thumb">
+            <Image
+              src={skinSummerImg}
+              width={96}
+              densities={[1, 2]}
+              alt=""
+              role="presentation"
+            />
+          </span>
+          <span class="character-skin-chip-label">Summer</span>
+        </button>
+      </div>
+
+      <button type="button" class="character-modal-close" autofocus>
+        Close
+      </button>
+    </div>
+  </dialog>
+
   <script>
     import { initAboutCharacter } from "../scripts/character/about-character.js";
 

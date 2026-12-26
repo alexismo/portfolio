@@ -1,5 +1,22 @@
 import { mountPS1Character } from "./ps1-character.js";
 import { initAboutMobileDock } from "./about-mobile-dock.js";
+import { initAboutSkinModal, getSavedSkin } from "./about-skin-modal.js";
+
+const SKINS = [
+  { id: "winter", label: "Winter", glbUrl: "/character/alexis_ps1.glb" },
+  { id: "summer", label: "Summer", glbUrl: "/character/alexis_ps1_summer.glb" },
+];
+const MODAL_FRAMING = {
+  cameraTarget: [0, 0.92, 0],
+  cameraPosition: [0.22, 1.12, 3.85],
+  animationBounds: {
+    default: { minX: -0.60, maxX: 0.60 },
+    Wave: { minX: -0.78, maxX: 0.55 },
+  },
+  minVisibleWidth: 1.15,
+  showShadow: true,
+  enableOrbit: true,
+};
 
 const REST_ANIMS = ["Idle", "Waiting", "ArmSwing"];
 const WAVE_DURATION_MS = 2400;
@@ -38,6 +55,7 @@ export async function initAboutCharacter() {
       ps1Enabled: true,
       wireframe: false,
       enableZoom: false,
+      restCursor: "pointer",
       minVisibleWidth: 1.15,
       cameraTarget: initialFraming.cameraTarget,
       cameraPosition: initialFraming.cameraPosition,
@@ -66,6 +84,7 @@ export async function initAboutCharacter() {
   if (!controller) return null;
 
   let disposed = false;
+  let modalOpen = false;
   let introActive = false;
   let cycleToken = 0;
   let zoneTimer = 0;
@@ -167,7 +186,7 @@ export async function initAboutCharacter() {
   };
 
   const syncScrollAnimation = (initial = false) => {
-    if (disposed) return;
+    if (disposed || modalOpen) return;
     const anim = resolveActiveTrigger();
 
     if (anim === "intro") {
@@ -245,21 +264,63 @@ export async function initAboutCharacter() {
   // Kick off initial state
   syncScrollAnimation(true);
 
+  const shell = stage.closest(".about-shell");
+  const charCol = stage.closest(".about-character-col");
+  const charSticky = stage.closest(".about-character-sticky");
+  const skinDialog = document.getElementById("character-skin-dialog");
+
   const cleanupMobileDock = initAboutMobileDock({
-    shell: stage.closest(".about-shell"),
-    charCol: stage.closest(".about-character-col"),
-    charSticky: stage.closest(".about-character-sticky"),
+    shell,
+    charCol,
+    charSticky,
     stage,
     controller,
     setPauseObserverEnabled,
     setAnimationOverrides,
     factsSection: document.getElementById("about_facts_h"),
     sideProjectsSection: document.getElementById("about_side_projects"),
+    isModalOpen: () => modalOpen,
   });
+
+  const skinModal = initAboutSkinModal({
+    stage,
+    charSticky,
+    shell,
+    dialog: skinDialog,
+    controller,
+    skins: SKINS,
+    onOpenChange: (open) => {
+      modalOpen = open;
+      if (open) {
+        stopZoneCycle();
+        setPauseObserverEnabled(false);
+        controller.setPaused(false);
+        controller.setFramingOverride(MODAL_FRAMING, true);
+        controller.setAnimation("Idle", 0.25);
+      } else {
+        setPauseObserverEnabled(true);
+        currentResolvedKey = null;
+        cleanupMobileDock.reapplyFraming?.();
+        syncScrollAnimation(false);
+      }
+    },
+  });
+
+  // Restore user's chosen skin across page loads in the same session
+  const savedSkinId = getSavedSkin();
+  if (savedSkinId && savedSkinId !== "winter") {
+    const savedSkin = SKINS.find((s) => s.id === savedSkinId);
+    if (savedSkin) {
+      controller.setSkin(savedSkin.id, savedSkin.glbUrl).then((ok) => {
+        if (ok && !disposed) skinModal.syncChips(savedSkin.id);
+      });
+    }
+  }
 
   const cleanup = () => {
     if (disposed) return;
     disposed = true;
+    skinModal.cleanup();
     cleanupMobileDock();
     stopZoneCycle();
     window.removeEventListener("scroll", requestSync);

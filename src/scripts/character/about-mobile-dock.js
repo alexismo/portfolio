@@ -31,10 +31,14 @@ export function initAboutMobileDock(ctx) {
     setAnimationOverrides,
     factsSection,
     sideProjectsSection,
+    isModalOpen,
   } = ctx || {};
 
   if (!shell || !charCol || !charSticky || !stage || !controller) {
-    return () => {};
+    const noop = () => {};
+    noop.cleanup = noop;
+    noop.reapplyFraming = noop;
+    return noop;
   }
 
   let cleaned = false;
@@ -560,7 +564,7 @@ export function initAboutMobileDock(ctx) {
   if ("IntersectionObserver" in window) {
     heroObserver = new IntersectionObserver(
       (entries) => {
-        if (cleaned || !isMobile) return;
+        if (cleaned || !isMobile || isModalOpen?.()) return;
         const entry = entries[0];
         if (!entry) return;
         const rootTop = entry.rootBounds ? entry.rootBounds.top : 220;
@@ -595,7 +599,7 @@ export function initAboutMobileDock(ctx) {
         const entry = entries[0];
         if (!entry) return;
         atSideProjects = entry.isIntersecting;
-        if (isMobile) {
+        if (isMobile && !isModalOpen?.()) {
           if (atSideProjects) {
             shell.dataset.dockSide = "true";
           } else {
@@ -637,6 +641,7 @@ export function initAboutMobileDock(ctx) {
     sentinel.hidden = !isMobile;
     toggleBtn.hidden = !isMobile;
     syncHeaderAnchor();
+    if (isModalOpen?.()) return;
     if (isMobile) {
       const sentinelRect = sentinel.getBoundingClientRect();
       const shouldDock = sentinelRect.bottom <= 221;
@@ -679,7 +684,7 @@ export function initAboutMobileDock(ctx) {
     }
   }
 
-  return function cleanup() {
+  function cleanup() {
     if (cleaned) return;
     cleaned = true;
 
@@ -749,5 +754,17 @@ export function initAboutMobileDock(ctx) {
     setPauseObserverEnabled?.(true);
     controller.setPaused?.(false);
     controller.forceResize?.();
+  }
+
+  cleanup.reapplyFraming = () => {
+    if (cleaned) return;
+    controller.setFramingOverride?.(
+      isMobile && docked ? DOCK_FRAMING : null,
+      true
+    );
+    syncToggleA11y();
+    syncPauseState(false);
   };
+
+  return cleanup;
 }

@@ -298,6 +298,8 @@ export async function mountPS1Character(container, options = {}) {
     onAnimationChange,
     onAnimationLoading,
     onAnimationLoaded,
+    onSkinChange,
+    restCursor = "grab",
   } = options;
 
   let disposed = false;
@@ -326,7 +328,7 @@ export async function mountPS1Character(container, options = {}) {
   renderer.domElement.style.touchAction = enableZoom ? "none" : "pan-y";
   renderer.domElement.style.opacity = "0";
   renderer.domElement.style.transition = "opacity 220ms ease";
-  container.style.cursor = "grab";
+  container.style.cursor = restCursor;
   container.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -584,10 +586,12 @@ export async function mountPS1Character(container, options = {}) {
   const onPointerDown = () => {
     userOrbited = true;
     isTransitioningFraming = false;
-    container.style.cursor = "grabbing";
+    if (controls.enabled) {
+      container.style.cursor = "grabbing";
+    }
   };
   const onPointerUp = () => {
-    container.style.cursor = "grab";
+    container.style.cursor = restCursor;
   };
   const resetView = () => {
     userOrbited = false;
@@ -605,7 +609,6 @@ export async function mountPS1Character(container, options = {}) {
   if (disposed) return null;
 
   const modelRoot = gltf.scene;
-  const wireOverlays = [];
   const wireMat = new THREE.MeshBasicMaterial({
     color: 0x0b0e12,
     wireframe: true,
@@ -617,8 +620,27 @@ export async function mountPS1Character(container, options = {}) {
     polygonOffsetUnits: -1,
   });
 
+  // Index live armature bones (tolerating Blender dot names vs sanitized Three.js names)
+  const liveBonesByName = new Map();
+  const liveBonesSanitized = new Map();
+  modelRoot.traverse((obj) => {
+    if (!obj.isBone) return;
+    liveBonesByName.set(obj.name, obj);
+    liveBonesSanitized.set(obj.name.replace(/\./g, ""), obj);
+  });
+  const resolveLiveBone = (name) =>
+    liveBonesByName.get(name) || liveBonesSanitized.get(name.replace(/\./g, "")) || null;
+
   // Note: Blender -Y front exports to glTF +Z front (standard right-handed Y-up)
-  const createdMaterials = [];
+  const skinEntries = new Map();
+  const primaryEntry = {
+    meshes: [],
+    wireOverlays: [],
+    geometries: new Set(),
+    materials: [],
+  };
+  let meshParent = modelRoot;
+
   modelRoot.traverse((obj) => {
     if (!obj.isMesh) return;
     obj.frustumCulled = false;
@@ -626,10 +648,15 @@ export async function mountPS1Character(container, options = {}) {
     const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
     const ps1Mat = createPS1Material(srcMat, sharedUniforms);
     obj.material = ps1Mat;
-    createdMaterials.push(ps1Mat);
+    primaryEntry.meshes.push(obj);
+    primaryEntry.materials.push(ps1Mat);
+    if (obj.geometry) primaryEntry.geometries.add(obj.geometry);
 
     // Build synchronized wireframe SkinnedMesh overlay (shares exact skeleton!)
     if (obj.isSkinnedMesh) {
+      if (meshParent === modelRoot && obj.parent) {
+        meshParent = obj.parent;
+      }
       const wireMesh = new THREE.SkinnedMesh(obj.geometry, wireMat);
       wireMesh.name = `${obj.name}_Wireframe`;
       wireMesh.frustumCulled = false;
@@ -637,9 +664,13 @@ export async function mountPS1Character(container, options = {}) {
       wireMesh.visible = wireframeActive;
       wireMesh.renderOrder = 2;
       obj.parent.add(wireMesh);
-      wireOverlays.push(wireMesh);
+      primaryEntry.wireOverlays.push(wireMesh);
     }
   });
+  skinEntries.set("winter", primaryEntry);
+
+  let currentSkin = "winter";
+  let skinRequestToken = 0;
 
   scene.add(modelRoot);
   modelRoot.updateMatrixWorld(true);
@@ -771,7 +802,96 @@ export async function mountPS1Character(container, options = {}) {
 
   const setWireframe = (enabled) => {
     wireframeActive = Boolean(enabled);
-    for (const wm of wireOverlays) wm.visible = wireframeActive;
+    for (const [id, entry] of skinEntries.entries()) {
+      const show = wireframeActive && id === currentSkin;
+      for (const wm of entry.wireOverlays) wm.visible = show;
+    }
+  };
+
+  const applyVisibleSkin = (skinId) => {
+    for (const [id, entry] of skinEntries.entries()) {
+      const active = id === skinId;
+      for (const m of entry.meshes) m.visible = active;
+      for (const wm of entry.wireOverlays) wm.visible = active && wireframeActive;
+    }
+    currentSkin = skinId;
+    onSkinChange?.(skinId);
+    renderNow();
+  };
+
+  const loadSkinEntry = async (skinId, skinGlbUrl) => {
+    if (skinEntries.has(skinId)) return skinEntries.get(skinId);
+    const skinGltf = await loader.loadAsync(skinGlbUrl);
+    if (disposed) return null;
+
+    const entry = {
+      meshes: [],
+      wireOverlays: [],
+      geometries: new Set(),
+      materials: [],
+    };
+    const skinMeshes = [];
+    skinGltf.scene.traverse((obj) => {
+      if (obj.isSkinnedMesh) skinMeshes.push(obj);
+    });
+
+    for (const obj of skinMeshes) {
+      const srcMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      const ps1Mat = createPS1Material(srcMat, sharedUniforms);
+      obj.material = ps1Mat;
+      obj.frustumCulled = false;
+
+      const remappedBones = obj.skeleton.bones.map((b) => {
+        const liveBone = resolveLiveBone(b.name);
+        if (!liveBone) {
+          console.warn(`[ps1-character] Missing live bone for skin "${skinId}":`, b.name);
+        }
+        return liveBone || b;
+      });
+      const remappedSkeleton = new THREE.Skeleton(
+        remappedBones,
+        obj.skeleton.boneInverses.map((inv) => inv.clone())
+      );
+
+      meshParent.add(obj);
+      obj.bind(remappedSkeleton, obj.bindMatrix.clone());
+      obj.visible = false;
+
+      const wireMesh = new THREE.SkinnedMesh(obj.geometry, wireMat);
+      wireMesh.name = `${obj.name}_Wireframe`;
+      wireMesh.frustumCulled = false;
+      wireMesh.bind(remappedSkeleton, obj.bindMatrix.clone());
+      wireMesh.visible = false;
+      wireMesh.renderOrder = 2;
+      meshParent.add(wireMesh);
+
+      entry.meshes.push(obj);
+      entry.wireOverlays.push(wireMesh);
+      entry.materials.push(ps1Mat);
+      if (obj.geometry) entry.geometries.add(obj.geometry);
+    }
+
+    skinEntries.set(skinId, entry);
+    return entry;
+  };
+
+  const setSkin = async (skinId, skinGlbUrl) => {
+    if (disposed || !skinId) return false;
+    if (skinId === currentSkin && skinEntries.has(skinId)) return true;
+    const myToken = ++skinRequestToken;
+    if (skinEntries.has(skinId)) {
+      applyVisibleSkin(skinId);
+      return true;
+    }
+    if (!skinGlbUrl) return false;
+    const entry = await loadSkinEntry(skinId, skinGlbUrl);
+    if (!entry || disposed || myToken !== skinRequestToken) return false;
+    applyVisibleSkin(skinId);
+    return true;
+  };
+
+  const setRestCursor = (cursor) => {
+    container.style.cursor = cursor;
   };
 
   const setPS1Enabled = (enabled) => {
@@ -905,15 +1025,21 @@ export async function mountPS1Character(container, options = {}) {
     propManager.dispose();
 
     const geos = new Set();
-    modelRoot.traverse((obj) => {
-      if (obj.geometry && !geos.has(obj.geometry)) {
-        geos.add(obj.geometry);
-        obj.geometry.dispose();
+    const textures = new Set();
+    for (const entry of skinEntries.values()) {
+      for (const g of entry.geometries) {
+        if (!geos.has(g)) {
+          geos.add(g);
+          g.dispose();
+        }
       }
-    });
-    for (const m of createdMaterials) {
-      m.map?.dispose();
-      m.dispose();
+      for (const m of entry.materials) {
+        if (m.map && !textures.has(m.map)) {
+          textures.add(m.map);
+          m.map.dispose();
+        }
+        m.dispose();
+      }
     }
     wireMat.dispose();
     shadowDisc.geometry.dispose();
@@ -940,6 +1066,9 @@ export async function mountPS1Character(container, options = {}) {
     getCurrentAnimation: () => currentName,
     setWireframe,
     setPS1Enabled,
+    setSkin,
+    getSkin: () => currentSkin,
+    setRestCursor,
     setPaused,
     resetView,
     getAnimations: () => [...availableAnims],
