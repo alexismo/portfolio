@@ -18,6 +18,7 @@ const ANIMATION_ORDER = [
   "Magic",
   "Talk",
   "Showcase",
+  "ShowcaseLeft",
 ];
 
 function yieldToMain() {
@@ -289,7 +290,7 @@ export async function mountPS1Character(container, options = {}) {
     ps1Enabled = true,
     wireframe = false,
     enableZoom = true,
-    cameraTarget = [-0.04, 0.80, 0],
+    cameraTarget = [0, 0.90, 0],
     cameraPosition = [0.36, 1.18, 4.75],
     minVisibleWidth = 0,
     animationBounds = null,
@@ -378,10 +379,13 @@ export async function mountPS1Character(container, options = {}) {
   const camera = new THREE.PerspectiveCamera(fovDeg, 1, 0.1, 40);
   const defaultTarget = new THREE.Vector3(cameraTarget[0], cameraTarget[1], cameraTarget[2]);
   const defaultCamPos = new THREE.Vector3(cameraPosition[0], cameraPosition[1], cameraPosition[2]);
-  const baseOffset = defaultCamPos.clone().sub(defaultTarget);
-  const baseDist = baseOffset.length();
-  const baseDir = baseOffset.clone().normalize();
+  let baseOffset = defaultCamPos.clone().sub(defaultTarget);
+  let baseDist = baseOffset.length();
+  let baseDir = baseOffset.clone().normalize();
   let userOrbited = false;
+  let framingOverride = null;
+  let currentViewOffsetX = 0;
+  let targetViewOffsetX = 0;
   camera.position.copy(defaultCamPos);
 
   const controls = new OrbitControls(camera, renderer.domElement);
@@ -401,39 +405,99 @@ export async function mountPS1Character(container, options = {}) {
   const targetControlsTarget = defaultTarget.clone();
   const targetCameraPos = defaultCamPos.clone();
 
+  const applyCameraViewOffset = () => {
+    if (Math.abs(currentViewOffsetX) < 1e-4) {
+      camera.clearViewOffset();
+      return;
+    }
+    const w = Math.max(1, container.clientWidth);
+    const h = Math.max(1, container.clientHeight);
+    camera.setViewOffset(w, h, currentViewOffsetX * w, 0, w, h);
+  };
+
   const applyFramedCamera = (aspect, animName = null, immediate = true) => {
-    const bounds = animationBounds?.[animName] || animationBounds?.default || null;
-    let desiredTargetX = defaultTarget.x;
-    let neededDist = baseDist;
+    const activeTarget = framingOverride?.cameraTarget
+      ? new THREE.Vector3(...framingOverride.cameraTarget)
+      : defaultTarget;
+    const activeCamPos = framingOverride?.cameraPosition
+      ? new THREE.Vector3(...framingOverride.cameraPosition)
+      : defaultCamPos;
+    const activeOffset = activeCamPos.clone().sub(activeTarget);
+    const activeDist = activeOffset.length();
+    const activeDir = activeDist > 1e-5 ? activeOffset.normalize() : baseDir;
+    const activeBoundsMap =
+      framingOverride && "animationBounds" in framingOverride
+        ? framingOverride.animationBounds
+        : animationBounds;
+    const activeMinWidth =
+      framingOverride && "minVisibleWidth" in framingOverride
+        ? framingOverride.minVisibleWidth
+        : minVisibleWidth;
+
+    const bounds = activeBoundsMap?.[animName] || activeBoundsMap?.default || null;
+    const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
+    const hTan = Math.max(Math.tan(vFovHalf) * aspect, 0.1);
+    let desiredTargetX = activeTarget.x;
+    let neededDist = activeDist;
 
     if (bounds) {
-      const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
-      const hTan = Math.max(Math.tan(vFovHalf) * aspect, 0.1);
       const spanW = bounds.maxX - bounds.minX;
-      neededDist = Math.max(baseDist, (spanW * 0.5) / hTan);
+      neededDist = Math.max(activeDist, (spanW * 0.5) / hTan);
       const actualHalfW = neededDist * hTan;
       desiredTargetX = THREE.MathUtils.clamp(
-        defaultTarget.x,
+        activeTarget.x,
         bounds.maxX - actualHalfW,
         bounds.minX + actualHalfW
       );
-    } else if (minVisibleWidth > 0) {
-      const vFovHalf = THREE.MathUtils.degToRad(fovDeg * 0.5);
-      const hTan = Math.tan(vFovHalf) * aspect;
-      neededDist = Math.max(baseDist, (minVisibleWidth * 0.5) / Math.max(hTan, 0.1));
+    } else if (activeMinWidth > 0) {
+      neededDist = Math.max(activeDist, (activeMinWidth * 0.5) / hTan);
     }
 
-    targetControlsTarget.set(desiredTargetX, defaultTarget.y, defaultTarget.z);
-    targetCameraPos.copy(targetControlsTarget).addScaledVector(baseDir, neededDist);
+    const actualHalfW = neededDist * hTan;
+    const offsetX = desiredTargetX - activeTarget.x;
+    targetViewOffsetX = actualHalfW > 1e-4 ? offsetX / (2 * actualHalfW) : 0;
+
+    // Keep OrbitControls target strictly centered on the character's Y-axis centerline
+    targetControlsTarget.set(activeTarget.x, activeTarget.y, activeTarget.z);
+    targetCameraPos.copy(targetControlsTarget).addScaledVector(activeDir, neededDist);
 
     if (immediate) {
       isTransitioningFraming = false;
       controls.target.copy(targetControlsTarget);
       camera.position.copy(targetCameraPos);
+      currentViewOffsetX = targetViewOffsetX;
+      applyCameraViewOffset();
       controls.update();
     } else {
       isTransitioningFraming = true;
     }
+  };
+
+  const setDefaultFraming = ({ cameraTarget: nextTarget, cameraPosition: nextCamPos } = {}, immediate = true) => {
+    if (nextTarget) defaultTarget.set(nextTarget[0], nextTarget[1], nextTarget[2]);
+    if (nextCamPos) defaultCamPos.set(nextCamPos[0], nextCamPos[1], nextCamPos[2]);
+    baseOffset = defaultCamPos.clone().sub(defaultTarget);
+    baseDist = baseOffset.length();
+    baseDir = baseDist > 1e-5 ? baseOffset.clone().normalize() : new THREE.Vector3(0, 0, 1);
+    if (!framingOverride && !userOrbited) {
+      applyFramedCamera(camera.aspect, currentName, immediate);
+    }
+  };
+
+  const setFramingOverride = (override, immediate = false) => {
+    framingOverride = override || null;
+    userOrbited = false;
+    if (override && "showShadow" in override) {
+      shadowDisc.visible = Boolean(override.showShadow);
+    } else {
+      shadowDisc.visible = true;
+    }
+    if (override && "enableOrbit" in override) {
+      controls.enabled = Boolean(override.enableOrbit);
+    } else {
+      controls.enabled = true;
+    }
+    applyFramedCamera(camera.aspect, currentName, immediate);
   };
 
   // Shared PS1 uniforms
@@ -481,8 +545,10 @@ export async function mountPS1Character(container, options = {}) {
     camera.aspect = aspect;
     camera.updateProjectionMatrix();
 
-    if ((animationBounds || minVisibleWidth > 0) && !userOrbited) {
-      applyFramedCamera(aspect, currentName, true);
+    if (framingOverride || ((animationBounds || minVisibleWidth > 0) && !userOrbited)) {
+      applyFramedCamera(camera.aspect, currentName, true);
+    } else {
+      applyCameraViewOffset();
     }
 
     if (ps1Active) {
@@ -744,18 +810,42 @@ export async function mountPS1Character(container, options = {}) {
       const alpha = 1 - Math.exp(-7 * dt);
       controls.target.lerp(targetControlsTarget, alpha);
       camera.position.lerp(targetCameraPos, alpha);
+      currentViewOffsetX += (targetViewOffsetX - currentViewOffsetX) * alpha;
+      applyCameraViewOffset();
       if (
         controls.target.distanceToSquared(targetControlsTarget) < 1e-5 &&
-        camera.position.distanceToSquared(targetCameraPos) < 1e-5
+        camera.position.distanceToSquared(targetCameraPos) < 1e-5 &&
+        Math.abs(currentViewOffsetX - targetViewOffsetX) < 1e-4
       ) {
         controls.target.copy(targetControlsTarget);
         camera.position.copy(targetCameraPos);
+        currentViewOffsetX = targetViewOffsetX;
+        applyCameraViewOffset();
         isTransitioningFraming = false;
       }
     }
 
     controls.update();
 
+    if (ps1Active) {
+      renderer.setRenderTarget(rt);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+
+      renderer.setRenderTarget(null);
+      renderer.clear(true, true, false);
+      renderer.render(postScene, postCam);
+    } else {
+      renderer.setRenderTarget(null);
+      renderer.clear(true, true, false);
+      renderer.render(scene, camera);
+    }
+  };
+
+  const renderNow = () => {
+    if (disposed) return;
+    modelRoot.updateMatrixWorld(true);
+    controls.update();
     if (ps1Active) {
       renderer.setRenderTarget(rt);
       renderer.clear(true, true, false);
@@ -843,6 +933,11 @@ export async function mountPS1Character(container, options = {}) {
     setAnimation,
     loadAnimations: () => loadExternalAnimations({ priority: "high" }),
     isAnimationLoaded: (name) => actionsMap.has(name),
+    setFramingOverride,
+    setDefaultFraming,
+    forceResize: resize,
+    renderNow,
+    getCurrentAnimation: () => currentName,
     setWireframe,
     setPS1Enabled,
     setPaused,

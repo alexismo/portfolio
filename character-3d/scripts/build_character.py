@@ -1889,6 +1889,39 @@ def build_animations(arm_obj):
             "foot_yaw_R": 6.0,
         }
 
+    # 14. ShowcaseLeft (78 frames / 2.6s): mirrored presenting gesture to his right (viewer's left, -X)
+    def pose_showcase_left(t):
+        a = t * 2.0 * math.pi
+        pulse = math.sin(a * 2.0)
+        bounce = pulse * 0.009
+        return {
+            "hips_loc": (0.236, -0.008, -0.018 + bounce),
+            "hips_rot": (0.0, 0.0, -6.0),
+            "spine_rot": (0.0, 0.0, -5.0),
+            "chest_rot": (-2.0, 0.0, -12.0),
+            "neck_rot": (0.0, 0.0, -2.0),
+            # Glance happily between the presented logos (-X) and smiling at the viewer
+            "head_rot": (-3.0 + 2.0 * math.sin(a * 2.0), -3.0, -14.0 - 10.0 * math.cos(a)),
+            "shoulder_lift_R": 10.0,
+            "arm_R": (
+                (-0.86, -0.34, -0.36 + 0.07 * pulse),
+                (-0.90, -0.34, 0.24 + 0.09 * pulse),
+                (-0.92, -0.28, 0.28 + 0.11 * pulse),
+                48.0,
+            ),
+            "arm_L": (
+                (-0.14, -0.62, -0.77),
+                (-0.68, -0.66, -0.28 + 0.05 * pulse),
+                (-0.76, -0.58, -0.22 + 0.05 * pulse),
+                -12.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_R": (0.115, 0.010, 0.125),
+            "foot_L": (0.392, 0.022, 0.125),
+            "foot_yaw_R": 16.0,
+            "foot_yaw_L": -6.0,
+        }
+
     make_action("Idle", 97, pose_idle)
     make_action("Wave", 73, pose_wave)
     make_action("Thinking", 121, pose_thinking)
@@ -1901,6 +1934,7 @@ def build_animations(arm_obj):
     make_action("Magic", 109, pose_magic)
     make_action("Talk", 109, pose_talk)
     make_action("Showcase", 79, pose_showcase)
+    make_action("ShowcaseLeft", 79, pose_showcase_left)
 
     # Set NLA tracks cleanly so glTF exporter picks up every single Action deterministically
     arm_obj.animation_data.action = actions["Idle"][0]
@@ -2134,6 +2168,15 @@ def render_verification_sheets(scene, mesh_obj, arm_obj, actions):
         point_camera(cam_obj, cam_loc, (0.0, 0.0, 0.90))
         showcase_paths.append(render_to(f"tmp_sc{idx}.png"))
     make_contact_sheet(showcase_paths, 3, 1, os.path.join(RENDER_DIR, "pose_showcase.png"))
+
+    # 6. ShowcaseLeft 3-frame contact sheet (mirrored gesturing loop to viewer's left)
+    showcase_left_paths = []
+    arm_obj.animation_data.action = actions["ShowcaseLeft"][0]
+    for idx, (fnum, cam_loc) in enumerate(showcase_specs):
+        scene.frame_set(fnum)
+        point_camera(cam_obj, cam_loc, (0.0, 0.0, 0.90))
+        showcase_left_paths.append(render_to(f"tmp_scl{idx}.png"))
+    make_contact_sheet(showcase_left_paths, 3, 1, os.path.join(RENDER_DIR, "pose_showcase_left.png"))
 
     # Cleanup temp preview objects and files
     for p in tmp_files:
