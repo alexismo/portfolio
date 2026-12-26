@@ -234,10 +234,8 @@ a.aboutLink:focus-visible {
   }
 
   .about-character-stage {
-    --stage-bleed: 0px;
-    width: 100%;
-    margin-inline: 0;
-    height: clamp(380px, 64svh, 640px);
+    --stage-bleed: 1.6rem;
+    height: clamp(340px, 54svh, 560px);
   }
 
   #about-intro {

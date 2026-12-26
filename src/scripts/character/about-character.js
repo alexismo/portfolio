@@ -16,8 +16,8 @@ const DESKTOP_HERO_FRAMING = {
   cameraPosition: [0.14, 1.16, 4.40],
 };
 const MOBILE_HERO_FRAMING = {
-  cameraTarget: [0, 0.90, 0],
-  cameraPosition: [0.10, 1.06, 3.35],
+  cameraTarget: [0, 0.92, 0],
+  cameraPosition: [0.12, 1.12, 4.15],
 };
 
 export async function initAboutCharacter() {
@@ -43,7 +43,7 @@ export async function initAboutCharacter() {
       cameraPosition: initialFraming.cameraPosition,
       animationBounds: {
         default: { minX: -0.55, maxX: 0.55 },
-        Wave: { minX: -0.60, maxX: 0.60 },
+        Wave: { minX: -0.74, maxX: 0.55 },
         Dashboard: { minX: -1.18, maxX: 0.42 },
         Whiteboard: { minX: -1.28, maxX: 0.42 },
         Showcase: { minX: -0.58, maxX: 0.62 },
