@@ -1,0 +1,1505 @@
+import { createAssetLoader } from "./engine/loader.js";
+import { createAudioEngine } from "./engine/audio.js";
+import { createGameRenderer } from "./engine/renderer.js";
+import { createGameLoop } from "./engine/loop.js";
+import { createInputController } from "./engine/input.js";
+import { createLoadingScreen } from "./ui/loading-screen.js";
+import { createMenuNavigator } from "./ui/menu-nav.js";
+import { createSkater } from "./entities/skater.js";
+import { createCollectibleManager } from "./entities/collectibles.js";
+import { aabbIntersects } from "./entities/obstacles.js";
+import { createTrackStreamer, prepareLevelTemplates } from "./levels/track-streamer.js";
+import { LEVELS, LEVEL_BY_ID } from "./levels/level-registry.js";
+import { TRICK_BY_ID } from "./tricks/trick-registry.js";
+import { createGestureOverlay } from "./tricks/gesture-overlay.js";
+import { createGestureRecognizer } from "./tricks/gesture-recognizer.js";
+
+const SKIN_STORAGE_KEY = "about-character-skin";
+const SKINS = [
+  { id: "winter", label: "Winter", glbUrl: "/character/alexis_ps1.glb" },
+  { id: "summer", label: "Summer", glbUrl: "/character/alexis_ps1_summer.glb" },
+];
+
+const CORE_ASSETS = [
+  { key: "skateAnims", label: "Skate animations", url: "/game/alexis_ps1_skate_anims.glb", weight: 2, kind: "gltf" },
+  { key: "skateboard", label: "PS1 skateboard", url: "/game/skateboard_ps1.glb", weight: 1, kind: "gltf" },
+  { key: "collectibles", label: "City pickups", url: "/game/collectibles_ps1.glb", weight: 1, kind: "gltf" },
+];
+
+function getSavedSkinId() {
+  try {
+    const val = window.sessionStorage.getItem(SKIN_STORAGE_KEY);
+    return SKINS.some((s) => s.id === val) ? val : "winter";
+  } catch {
+    return "winter";
+  }
+}
+
+function saveSkinId(id) {
+  try {
+    window.sessionStorage.setItem(SKIN_STORAGE_KEY, id);
+  } catch {
+    // Ignore storage failures
+  }
+}
+
+export function initSkateGame() {
+  const appEl = document.getElementById("skate-app");
+  const viewportEl = document.getElementById("skate-viewport");
+  const gestureCanvas = document.getElementById("skate-gesture-canvas");
+  const loadingEl = document.getElementById("skate-loading-screen");
+  const startEl = document.getElementById("skate-start-screen");
+  const hudEl = document.getElementById("skate-hud");
+  const toastEl = document.getElementById("skate-toast");
+  const countdownEl = document.getElementById("skate-countdown");
+  const completeEl = document.getElementById("skate-complete-screen");
+  const pauseDialog = document.getElementById("skate-pause-dialog");
+
+  if (!appEl || !viewportEl) return null;
+
+  const winterThumb = appEl.dataset.skinWinterThumb || "";
+  const summerThumb = appEl.dataset.skinSummerThumb || "";
+
+  const loader = createAssetLoader();
+  const audio = createAudioEngine();
+  audio.preloadCore();
+
+  const onFirstUserGesture = () => audio.unlock();
+  const setFocusNavVisible = (visible) => {
+    if (visible) appEl.dataset.focusNav = "true";
+    else delete appEl.dataset.focusNav;
+  };
+  const onPointerDownFocus = () => setFocusNavVisible(false);
+  window.addEventListener("pointerdown", onFirstUserGesture, { passive: true });
+  window.addEventListener("pointerdown", onPointerDownFocus, { passive: true });
+  window.addEventListener("keydown", onFirstUserGesture);
+
+  const loadingScreen = createLoadingScreen(loadingEl);
+  let gameRenderer = null;
+  try {
+    gameRenderer = createGameRenderer(viewportEl, {
+      pixelHeight: 256,
+      ps1Enabled: true,
+    });
+  } catch (err) {
+    console.error("Failed to initialize /skate renderer:", err);
+    loadingScreen.showError(
+      err?.message || "Couldn't initialize 3D scene.",
+      () => window.location.reload()
+    );
+    return null;
+  }
+
+  const gestureOverlay = gestureCanvas ? createGestureOverlay(gestureCanvas) : null;
+
+  let activeLevel = LEVELS[0];
+  let collectiblesGltf = null;
+  let track = null;
+  let collectibles = null;
+  let skater = null;
+  let heroScene = null;
+  let heroRequestId = 0;
+
+  let state = "boot-loading";
+  let activeSkinId = getSavedSkinId();
+  let score = 0;
+  let distance = 0;
+  let combo = 1;
+  let maxCombo = 1;
+  let kickersHit = 0;
+  let tricksLanded = 0;
+  let stumbles = 0;
+  let wordBonusEarned = false;
+  let toastTimer = 0;
+  let countdownTimer = 0;
+  let countdownStep = 0;
+  let disposed = false;
+  let keyboardAssist = false;
+  let kickerCtx = null;
+
+  // Relative offset chase + dramatic low-angle trick camera state
+  const camState = {
+    offX: 0,
+    offY: 3.05,
+    offZ: 6.4,
+    lookX: 0,
+    lookY: 1.05,
+    lookZ: -5.2,
+    roll: 0,
+    initialized: false,
+  };
+  const trickCam = {
+    mode: "none", // "none" | "stage1" | "stage1-pop" | "stage2" | "stage2-showcase"
+    side: 1,
+    toggle: 1,
+    elapsed: 0,
+    holdTimer: 0,
+  };
+
+  const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+
+  const pickSafeSide = (laneIndex, flipCenter = false) => {
+    if (laneIndex === 2) return -1;
+    if (laneIndex === 0) return 1;
+    if (flipCenter || trickCam.mode === "none") trickCam.toggle *= -1;
+    return trickCam.toggle;
+  };
+
+  const resetTrickCamera = () => {
+    trickCam.mode = "none";
+    trickCam.elapsed = 0;
+    trickCam.holdTimer = 0;
+  };
+
+  const snapChaseCamera = () => {
+    camState.initialized = false;
+    resetTrickCamera();
+  };
+
+  // HUD refs
+  let hudScoreEl = null;
+  let hudComboEl = null;
+  let hudDistEl = null;
+  let hudPickupsEl = null;
+  let hudProgressFill = null;
+  let hudWordSlots = [];
+
+  const setState = (next) => {
+    state = next;
+    appEl.dataset.state = next;
+    if (startEl) startEl.hidden = next !== "start-screen";
+    if (hudEl) hudEl.hidden = next !== "running" && next !== "level-intro" && next !== "paused";
+    if (completeEl) completeEl.hidden = next !== "level-complete";
+    if (countdownEl && next !== "level-intro") countdownEl.hidden = true;
+  };
+
+  const showToast = (msg, durationMs = 1100) => {
+    if (!toastEl) return;
+    toastEl.textContent = msg;
+    toastEl.hidden = false;
+    if (toastTimer) window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => {
+      toastEl.hidden = true;
+      toastTimer = 0;
+    }, durationMs);
+  };
+
+  const syncWordSlots = (mask = 0) => {
+    for (let i = 0; i < hudWordSlots.length; i += 1) {
+      hudWordSlots[i].classList.toggle("is-lit", (mask & (1 << i)) !== 0);
+    }
+  };
+
+  const syncHud = () => {
+    const trackLen = track?.trackLength || activeLevel.trackLength;
+    if (hudScoreEl) hudScoreEl.textContent = Math.floor(score).toLocaleString("en-US");
+    if (hudComboEl) {
+      hudComboEl.textContent = `×${combo}`;
+      hudComboEl.hidden = combo <= 1;
+    }
+    if (hudDistEl) {
+      hudDistEl.textContent = `${Math.floor(distance)} / ${trackLen} m`;
+    }
+    if (hudProgressFill) {
+      const pct = Math.min(100, Math.max(0, (distance / trackLen) * 100));
+      hudProgressFill.style.width = `${pct.toFixed(1)}%`;
+    }
+    if (hudPickupsEl && collectibles) {
+      const c = collectibles.getCounts();
+      hudPickupsEl.textContent = `${c.pickupsCollected}/${c.pickupsTotal}`;
+    }
+  };
+
+  const cancelKickerSlowMo = (snapSpeed = true) => {
+    gestureRecognizer?.cancel();
+    gestureOverlay?.hide();
+    skater?.setKickerPreload(false);
+    audio.setSlowMo(false);
+    kickerCtx = null;
+    resetTrickCamera();
+    if (snapSpeed) loop.snapTimeScale(1);
+    if (state === "running") input.setMode("gameplay");
+  };
+
+  const resolveStage1Success = (ctx) => {
+    gestureRecognizer?.cancel();
+    gestureOverlay?.triggerMatchFlash("OLLIE +250");
+    audio.setSlowMo(false);
+    audio.play("trick-ollie-launch", { bus: "world", volume: 0.92 });
+    navigator.vibrate?.(18);
+    loop.hitStop(60);
+    loop.snapTimeScale(1.0);
+
+    kickersHit += 1;
+    tricksLanded += 1;
+    combo = Math.min(8, combo + 1);
+    maxCombo = Math.max(maxCombo, combo);
+    const ollieTrick = TRICK_BY_ID.ollie;
+    const pts = ollieTrick.basePoints;
+    score += pts;
+
+    skater?.launchFromKicker(ctx.kicker.launchVy || 12.2, 0.9, ollieTrick);
+    showToast(`OLLIE +${pts}`, 950);
+
+    trickCam.mode = "stage1-pop";
+    trickCam.holdTimer = ctx.kicker.stage2Trick ? 0.45 : 0.52;
+
+    if (ctx.kicker.stage2Trick && TRICK_BY_ID[ctx.kicker.stage2Trick]) {
+      kickerCtx = {
+        stage: 0,
+        kicker: ctx.kicker,
+        trick: null,
+        remainingRealSec: 0,
+        comboPoints: pts,
+        comboLabels: ["OLLIE"],
+        awaitingStage2: true,
+      };
+    } else {
+      kickerCtx = null;
+    }
+    input.setMode("gameplay");
+  };
+
+  const resolveStage1Miss = (ctx) => {
+    gestureRecognizer?.cancel();
+    gestureOverlay?.hide();
+    audio.setSlowMo(false);
+    audio.play("trick-miss", { bus: "world", volume: 0.78 });
+    loop.snapTimeScale(1.0);
+    skater?.launchFromKicker(5.2, 0.0, null);
+    showToast("FLAT ROLL-OFF", 800);
+    kickerCtx = null;
+    resetTrickCamera();
+    input.setMode("gameplay");
+  };
+
+  const resolveStage2Success = (ctx) => {
+    const trick = ctx.trick;
+    gestureRecognizer?.cancel();
+    gestureOverlay?.triggerMatchFlash(`${trick.shortLabel} +${trick.basePoints}`);
+    audio.setSlowMo(false);
+    audio.playTrickExecution(trick.id);
+    navigator.vibrate?.(24);
+    loop.hitStop(45);
+    loop.snapTimeScale(1.0);
+
+    tricksLanded += 1;
+    combo = Math.min(8, combo + 1);
+    maxCombo = Math.max(maxCombo, combo);
+    const totalComboPts = (ctx.comboPoints + trick.basePoints) * combo;
+    score += totalComboPts - ctx.comboPoints;
+
+    skater?.startAirTrick(trick, ctx.kicker.heightBoost || 1);
+    showToast(`OLLIE + ${trick.shortLabel} ×${combo}`, 1350);
+    trickCam.mode = "stage2-showcase";
+    trickCam.holdTimer = 0.68;
+    kickerCtx = null;
+    input.setMode("gameplay");
+  };
+
+  const resolveStage2Miss = () => {
+    gestureRecognizer?.cancel();
+    gestureOverlay?.hide();
+    audio.setSlowMo(false);
+    loop.snapTimeScale(1.0);
+    kickerCtx = null;
+    resetTrickCamera();
+    input.setMode("gameplay");
+  };
+
+  const gestureRecognizer = gestureCanvas
+    ? createGestureRecognizer({
+        canvasEl: gestureCanvas,
+        isKeyboardAssistEnabled: () => keyboardAssist,
+        onStrokeUpdate: (pointers, locked) => gestureOverlay?.setStrokes(pointers, locked),
+        onInputProgress: (progress) => gestureOverlay?.setInputProgress(progress),
+        onInputDetected: (src) => {
+          audio.unlock();
+          input.setInputSource(src);
+        },
+        onStepOk: () => audio.play("trick-step-ok", { bus: "ui", volume: 0.7 }),
+        onStepErr: () => audio.play("trick-step-err", { bus: "ui", volume: 0.65 }),
+        onExtendTimer: (extraSec) => {
+          if (kickerCtx) kickerCtx.remainingRealSec += extraSec;
+          gestureOverlay?.extendTimer(extraSec);
+        },
+        onMatch: () => {
+          if (!kickerCtx) return;
+          if (kickerCtx.stage === 1) resolveStage1Success(kickerCtx);
+          else if (kickerCtx.stage === 2) resolveStage2Success(kickerCtx);
+        },
+      })
+    : null;
+
+  const beginStage1Ollie = (kicker) => {
+    const ollie = TRICK_BY_ID.ollie;
+    const maxRealSec = 1.75;
+    audio.play("slowmo-enter", { bus: "ui", volume: 0.85 });
+    audio.setSlowMo(true);
+    loop.setTimeScaleTarget(0.25, 0.12);
+    skater?.setKickerPreload(true);
+    trickCam.side = pickSafeSide(skater?.getState()?.laneIndex ?? 1, false);
+    trickCam.mode = "stage1";
+    trickCam.elapsed = 0;
+    trickCam.holdTimer = 0;
+    input.setMode("gesture");
+    const rect = gestureOverlay?.show(ollie, {
+      stage: 1,
+      maxRealSec,
+      assistMode: keyboardAssist,
+      inputMode: input.getInputSource(),
+    });
+    const info = gestureRecognizer?.begin(ollie, rect);
+    kickerCtx = {
+      stage: 1,
+      kicker,
+      trick: ollie,
+      remainingRealSec: maxRealSec,
+      comboPoints: 0,
+      comboLabels: [],
+      awaitingStage2: false,
+      sequential: Boolean(info?.sequential),
+    };
+  };
+
+  const beginStage2AirTrick = (prevCtx) => {
+    const trick = TRICK_BY_ID[prevCtx.kicker.stage2Trick];
+    if (!trick) {
+      kickerCtx = null;
+      return;
+    }
+    const isFine = Boolean(window.matchMedia?.("(pointer: fine)")?.matches);
+    const hasLongSeq = (trick.keySeq?.length || 0) >= 4;
+    const maxRealSec =
+      trick.fingers === 2 ? (isFine ? 2.6 : 2.15) : hasLongSeq ? 2.15 : 1.75;
+    audio.play("slowmo-enter", { bus: "ui", volume: 0.75 });
+    audio.setSlowMo(true);
+    loop.setTimeScaleTarget(0.2, 0.1);
+    trickCam.side = pickSafeSide(skater?.getState()?.laneIndex ?? 1, true);
+    trickCam.mode = "stage2";
+    trickCam.elapsed = 0;
+    trickCam.holdTimer = 0;
+    input.setMode("gesture");
+    const rect = gestureOverlay?.show(trick, {
+      stage: 2,
+      maxRealSec,
+      sequential: trick.fingers === 2 && isFine,
+      assistMode: keyboardAssist,
+      inputMode: input.getInputSource(),
+    });
+    gestureRecognizer?.begin(trick, rect);
+    kickerCtx = {
+      stage: 2,
+      kicker: prevCtx.kicker,
+      trick,
+      remainingRealSec: maxRealSec,
+      comboPoints: prevCtx.comboPoints,
+      comboLabels: prevCtx.comboLabels,
+      awaitingStage2: false,
+    };
+  };
+
+  const disposeHeroScene = () => {
+    heroRequestId += 1;
+    if (!heroScene) return;
+    gameRenderer.scene.remove(heroScene.group);
+    heroScene.dispose?.();
+    heroScene.disposeTemplates?.();
+    heroScene = null;
+  };
+
+  const mountHeroScene = (levelDef, levelGltf) => {
+    disposeHeroScene();
+    if (!levelDef?.buildHeroScene || !levelGltf) return;
+    const { templateMap, disposeMaterials } = prepareLevelTemplates(
+      levelGltf,
+      gameRenderer.worldUniforms
+    );
+    const built = levelDef.buildHeroScene(templateMap, gameRenderer.worldUniforms);
+    if (!built) {
+      disposeMaterials();
+      return;
+    }
+    gameRenderer.scene.add(built.group);
+    heroScene = { ...built, disposeTemplates: disposeMaterials };
+  };
+
+  const loadAndMountHeroScene = async (levelDef) => {
+    gameRenderer.setEnvironment(levelDef.environment);
+    if (loader.hasCached(levelDef.landmarksUrl)) {
+      mountHeroScene(levelDef, loader.getCached(levelDef.landmarksUrl));
+      return;
+    }
+    const reqId = (heroRequestId += 1);
+    try {
+      const res = await loader.loadManifest([
+        {
+          key: "landmarks",
+          label: `${levelDef.name} scene`,
+          url: levelDef.landmarksUrl,
+          weight: 1,
+          kind: "gltf",
+        },
+      ]);
+      if (disposed || reqId !== heroRequestId || state !== "start-screen") return;
+      mountHeroScene(levelDef, res.landmarks);
+    } catch (err) {
+      console.error("Failed to load hero scene:", err);
+    }
+  };
+
+  const disposeActiveLevel = () => {
+    collectibles?.dispose();
+    collectibles = null;
+    track?.dispose();
+    track = null;
+  };
+
+  const mountLevel = (levelDef, levelGltf = null) => {
+    disposeHeroScene();
+    disposeActiveLevel();
+    activeLevel = levelDef;
+    if (levelDef.environment) {
+      gameRenderer.setEnvironment(levelDef.environment);
+    }
+
+    track = createTrackStreamer({
+      scene: gameRenderer.scene,
+      worldUniforms: gameRenderer.worldUniforms,
+      levelDef,
+      levelGltf,
+      onMovingApproach: () => {
+        audio.play("shanghai-tram-bell", { bus: "world", volume: 0.78 });
+      },
+    });
+    audio.setCityAmbience(levelDef.id);
+
+    collectibles = createCollectibleManager({
+      scene: gameRenderer.scene,
+      worldUniforms: gameRenderer.worldUniforms,
+      collectiblesGltf,
+      pickupMeshName: levelDef.pickupMeshName,
+      pickups: levelDef.pickups || [],
+      word: levelDef.word || "",
+      wordLetters: levelDef.wordLetters || [],
+      onPickup: ({ points, streak }) => {
+        score += points;
+        audio.playPickup(streak);
+        navigator.vibrate?.(8);
+      },
+      onLetterPickup: ({ char, points, bonus, lettersMask, wordComplete }) => {
+        score += points + bonus;
+        syncWordSlots(lettersMask);
+        audio.play(wordComplete ? "word-complete" : "letter-collect", {
+          bus: "ui",
+          volume: wordComplete ? 0.92 : 0.88,
+        });
+        navigator.vibrate?.(28);
+        if (wordComplete) {
+          wordBonusEarned = true;
+          showToast(`${levelDef.word}! +${bonus}`, 1800);
+        } else {
+          showToast(`"${char}" +${points}`, 950);
+        }
+      },
+    });
+
+    buildHudDOM();
+  };
+
+  const syncPauseButtons = () => {
+    const ps1Btn = pauseDialog?.querySelector('[data-pause-action="toggle-ps1"]');
+    if (ps1Btn) {
+      const on = gameRenderer.isPS1Enabled();
+      ps1Btn.setAttribute("aria-pressed", String(on));
+      ps1Btn.textContent = on ? "PS1 FX: On" : "PS1 FX: Off";
+    }
+    const assistBtn = pauseDialog?.querySelector('[data-pause-action="toggle-assist"]');
+    if (assistBtn) {
+      assistBtn.setAttribute("aria-pressed", String(keyboardAssist));
+      assistBtn.textContent = keyboardAssist ? "Tricks: Tap / Keys" : "Tricks: Draw";
+    }
+    const soundBtn = pauseDialog?.querySelector('[data-pause-action="toggle-sound"]');
+    if (soundBtn) {
+      const on = !audio.isMuted();
+      soundBtn.setAttribute("aria-pressed", String(on));
+      soundBtn.textContent = on ? "Sound: On" : "Sound: Off";
+    }
+  };
+
+  const menuNav = createMenuNavigator({
+    getActiveContext: () => {
+      if (state === "paused" && pauseDialog?.open) {
+        return {
+          container: pauseDialog,
+          defaultSelector: '[data-pause-action="resume"]',
+        };
+      }
+      if (state === "level-complete" && completeEl && !completeEl.hidden) {
+        return {
+          container: completeEl,
+          defaultSelector: "[data-complete-next]",
+        };
+      }
+      if (state === "start-screen" && startEl && !startEl.hidden) {
+        return {
+          container: startEl,
+          defaultSelector: "[data-start-play]",
+        };
+      }
+      if (
+        (state === "boot-loading" || state === "level-loading") &&
+        loadingEl &&
+        !loadingEl.hidden
+      ) {
+        return {
+          container: loadingEl,
+          defaultSelector: "[data-loading-retry]",
+        };
+      }
+      return null;
+    },
+    onFocusMove: () => {
+      audio.unlock();
+      audio.play("ui-select", { bus: "ui", volume: 0.52 });
+    },
+  });
+
+  const openPause = () => {
+    if (state !== "running" && state !== "level-intro") return;
+    if (kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2)) {
+      cancelKickerSlowMo(true);
+    }
+    setState("paused");
+    audio.setPaused(true);
+    audio.play("ui-pause-open", { bus: "ui", volume: 0.78 });
+    input.setMode("ui");
+    syncPauseButtons();
+    if (pauseDialog && !pauseDialog.open) {
+      pauseDialog.showModal();
+    }
+    menuNav.focusDefault({ notify: false });
+  };
+
+  const closePause = () => {
+    if (pauseDialog?.open) pauseDialog.close();
+    if (state === "paused") {
+      audio.setPaused(false);
+      audio.play("ui-pause-close", { bus: "ui", volume: 0.78 });
+      setState(countdownStep > 0 ? "level-intro" : "running");
+      input.setMode(countdownStep > 0 ? "ui" : "gameplay");
+    }
+  };
+
+  const cycleCityFromShoulder = (delta) => {
+    if (state !== "start-screen") return;
+    const idx = LEVELS.findIndex((l) => l.id === activeLevel.id);
+    const nextLevel = LEVELS[(idx + delta + LEVELS.length) % LEVELS.length];
+    const hadCityFocus = Boolean(
+      document.activeElement?.matches?.("[data-start-city]")
+    );
+    handleCitySelect(nextLevel.id);
+    if (hadCityFocus) {
+      const nextBtn = startEl?.querySelector(
+        `[data-start-city="${nextLevel.id}"]`
+      );
+      if (nextBtn) {
+        setFocusNavVisible(true);
+        nextBtn.focus({ preventScroll: true });
+      }
+    }
+  };
+
+  const input = createInputController(viewportEl, {
+    onLaneLeft: () => skater?.changeLane(-1),
+    onLaneRight: () => skater?.changeLane(1),
+    onHop: () => skater?.hop(),
+    onDuck: () => skater?.duck(),
+    onPause: () => {
+      if (state === "paused") closePause();
+      else openPause();
+    },
+    onInputSourceChange: (src) => {
+      appEl.dataset.inputMode = src;
+      if (src === "gamepad") setFocusNavVisible(true);
+      gestureOverlay?.setInputMode(src);
+      syncCityButtons();
+    },
+    onGamepadConnect: () => {
+      audio.unlock();
+      audio.play("ui-controller", { bus: "ui", volume: 0.8 });
+      showToast("Controller connected", 1400);
+    },
+    onKeyboardNav: () => {
+      setFocusNavVisible(true);
+    },
+    isFocusInMenu: () => menuNav.isFocusInsideActive(),
+    onUiMove: (dir) => {
+      audio.unlock();
+      setFocusNavVisible(true);
+      menuNav.move(dir);
+    },
+    onUiConfirm: () => {
+      audio.unlock();
+      menuNav.activate();
+    },
+    onUiStart: () => {
+      audio.unlock();
+      if (state === "paused") closePause();
+      else menuNav.activate();
+    },
+    onUiCancel: () => {
+      audio.unlock();
+      if (state === "paused") {
+        closePause();
+      } else if (state === "level-complete") {
+        audio.play("ui-pause-close", { bus: "ui", volume: 0.75 });
+        goToStartScreen();
+      }
+    },
+    onUiShoulderPrev: () => cycleCityFromShoulder(-1),
+    onUiShoulderNext: () => cycleCityFromShoulder(1),
+  });
+  appEl.dataset.inputMode = input.getInputSource();
+  gestureOverlay?.setInputMode(input.getInputSource());
+
+  const pauseActions = pauseDialog?.querySelector(".skate-dialog-actions");
+  if (pauseActions && !pauseActions.querySelector('[data-pause-action="toggle-sound"]')) {
+    const soundBtn = document.createElement("button");
+    soundBtn.type = "button";
+    soundBtn.className = "skate-pill";
+    soundBtn.dataset.pauseAction = "toggle-sound";
+    soundBtn.setAttribute("aria-pressed", String(!audio.isMuted()));
+    soundBtn.textContent = audio.isMuted() ? "Sound: Off" : "Sound: On";
+    const menuBtn = pauseActions.querySelector('[data-pause-action="menu"]');
+    pauseActions.insertBefore(soundBtn, menuBtn || null);
+  }
+  if (pauseActions && !pauseActions.querySelector('[data-pause-action="toggle-assist"]')) {
+    const assistBtn = document.createElement("button");
+    assistBtn.type = "button";
+    assistBtn.className = "skate-pill";
+    assistBtn.dataset.pauseAction = "toggle-assist";
+    assistBtn.setAttribute("aria-pressed", "false");
+    assistBtn.textContent = "Tricks: Draw";
+    const menuBtn = pauseActions.querySelector('[data-pause-action="menu"]');
+    pauseActions.insertBefore(assistBtn, menuBtn || null);
+  }
+
+  let pressedOutsidePause = false;
+  const isOutsideDialog = (dialog, e) => {
+    const r = dialog.getBoundingClientRect();
+    return (
+      e.clientX < r.left ||
+      e.clientX > r.right ||
+      e.clientY < r.top ||
+      e.clientY > r.bottom
+    );
+  };
+  const supportsClosedBy = "closedBy" in HTMLDialogElement.prototype;
+  const onPauseCancel = (e) => {
+    e.preventDefault();
+    closePause();
+  };
+  const onPauseDown = (e) => {
+    pressedOutsidePause = isOutsideDialog(pauseDialog, e);
+  };
+  const onPauseUp = (e) => {
+    if (pressedOutsidePause && isOutsideDialog(pauseDialog, e)) closePause();
+    pressedOutsidePause = false;
+  };
+  pauseDialog?.addEventListener("cancel", onPauseCancel);
+  if (!supportsClosedBy && pauseDialog) {
+    pauseDialog.addEventListener("pointerdown", onPauseDown);
+    pauseDialog.addEventListener("pointerup", onPauseUp);
+  }
+  pauseDialog?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-pause-action]");
+    if (!btn) return;
+    const action = btn.dataset.pauseAction;
+    if (action === "resume") {
+      closePause();
+    } else if (action === "restart") {
+      if (pauseDialog.open) pauseDialog.close();
+      audio.setPaused(false);
+      audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
+      startLevelRun(activeLevel);
+    } else if (action === "toggle-ps1") {
+      gameRenderer.setPS1Enabled(!gameRenderer.isPS1Enabled());
+      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
+      syncPauseButtons();
+      syncStartButtons();
+    } else if (action === "toggle-assist") {
+      keyboardAssist = !keyboardAssist;
+      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
+      syncPauseButtons();
+      syncStartButtons();
+    } else if (action === "toggle-sound") {
+      audio.unlock();
+      audio.setMuted(!audio.isMuted());
+      if (!audio.isMuted()) audio.play("ui-toggle", { bus: "ui", volume: 0.75 });
+      syncPauseButtons();
+      syncStartButtons();
+    } else if (action === "menu") {
+      if (pauseDialog.open) pauseDialog.close();
+      audio.setPaused(false);
+      audio.play("ui-pause-close", { bus: "ui", volume: 0.75 });
+      goToStartScreen();
+    }
+  });
+
+  const buildHudDOM = () => {
+    if (!hudEl) return;
+    const wordHtml = (activeLevel.word || "")
+      .split("")
+      .map((ch) => `<span class="skate-word-slot">${ch}</span>`)
+      .join("");
+    hudEl.innerHTML = `
+      <div class="skate-hud-progress"><div class="skate-hud-progress-fill"></div></div>
+      <div class="skate-hud-bar">
+        <div class="skate-hud-score-col">
+          <div class="skate-hud-score">0</div>
+          <div class="skate-hud-sub">0 / ${activeLevel.trackLength} m</div>
+        </div>
+        <div class="skate-hud-word" aria-label="Word letters ${activeLevel.word}">${wordHtml}</div>
+        <div class="skate-hud-right">
+          <span class="skate-hud-badge" data-hud-combo hidden>×1</span>
+          <span class="skate-hud-badge" data-hud-pickups>0/0</span>
+          <button type="button" class="skate-pill skate-pill--icon" data-hud-pause aria-label="Pause game">II</button>
+        </div>
+      </div>
+    `;
+    hudScoreEl = hudEl.querySelector(".skate-hud-score");
+    hudComboEl = hudEl.querySelector("[data-hud-combo]");
+    hudPickupsEl = hudEl.querySelector("[data-hud-pickups]");
+    hudDistEl = hudEl.querySelector(".skate-hud-sub");
+    hudProgressFill = hudEl.querySelector(".skate-hud-progress-fill");
+    hudWordSlots = Array.from(hudEl.querySelectorAll(".skate-word-slot"));
+    hudEl.querySelector("[data-hud-pause]")?.addEventListener("click", openPause);
+  };
+
+  const syncStartButtons = () => {
+    const ps1Btn = startEl?.querySelector("[data-start-ps1]");
+    if (ps1Btn) {
+      const on = gameRenderer.isPS1Enabled();
+      ps1Btn.setAttribute("aria-pressed", String(on));
+      ps1Btn.textContent = on ? "PS1 FX" : "Smooth";
+    }
+    const assistBtn = startEl?.querySelector("[data-start-assist]");
+    if (assistBtn) {
+      assistBtn.setAttribute("aria-pressed", String(keyboardAssist));
+      assistBtn.textContent = keyboardAssist ? "Tap tricks" : "Draw tricks";
+    }
+    const soundBtn = startEl?.querySelector("[data-start-sound]");
+    if (soundBtn) {
+      const on = !audio.isMuted();
+      soundBtn.setAttribute("aria-pressed", String(on));
+      soundBtn.textContent = on ? "Sound" : "Muted";
+    }
+  };
+
+  const syncSkinChips = (busyId = null) => {
+    if (!startEl) return;
+    for (const chip of startEl.querySelectorAll(".skate-skin-chip[data-skin]")) {
+      const id = chip.dataset.skin;
+      chip.setAttribute("aria-pressed", String(id === activeSkinId));
+      if (id === busyId) chip.setAttribute("aria-busy", "true");
+      else chip.removeAttribute("aria-busy");
+    }
+  };
+
+  const handleSkinSelect = async (skinId) => {
+    if (!skater || skinId === activeSkinId) return;
+    const def = SKINS.find((s) => s.id === skinId);
+    if (!def) return;
+    syncSkinChips(skinId);
+    try {
+      const res = await loader.loadManifest([
+        { key: "skin", label: `${def.label} skin`, url: def.glbUrl, weight: 1, kind: "gltf" },
+      ]);
+      if (disposed) return;
+      skater.setSkin(def.id, res.skin);
+      activeSkinId = def.id;
+      saveSkinId(def.id);
+      audio.play("ui-select", { bus: "ui", volume: 0.75 });
+    } catch (err) {
+      console.error("Failed to switch skin:", err);
+      showToast("Couldn't load skin", 1400);
+    } finally {
+      syncSkinChips(null);
+    }
+  };
+
+  const formatHintText = () => {
+    const src = input.getInputSource();
+    const controlHint =
+      src === "gamepad"
+        ? "Left Stick / D-pad to navigate & move · A to select · Right Stick / shoulders for tricks"
+        : src === "keyboard"
+          ? "Arrows / WASD to navigate & move · Enter to select · tap trick combos off kickers"
+          : "Swipe to move, draw tricks off kickers";
+    return `Collect ${activeLevel.pickupLabel} & spell ${activeLevel.word} · ${controlHint}`;
+  };
+
+  const syncCityButtons = () => {
+    if (!startEl) return;
+    for (const btn of startEl.querySelectorAll("[data-start-city]")) {
+      btn.setAttribute("aria-pressed", String(btn.dataset.startCity === activeLevel.id));
+    }
+    const routeEl = startEl.querySelector(".skate-start-route");
+    if (routeEl) routeEl.textContent = `${activeLevel.name} · ${activeLevel.subtitle}`;
+    const playBtn = startEl.querySelector("[data-start-play]");
+    if (playBtn) playBtn.textContent = `Play ${activeLevel.name.split(",")[0]}`;
+    const hintEl = startEl.querySelector(".skate-start-hint");
+    if (hintEl) hintEl.textContent = formatHintText();
+  };
+
+  const handleCitySelect = (cityId) => {
+    const next = LEVEL_BY_ID[cityId];
+    if (!next || next.id === activeLevel.id) return;
+    activeLevel = next;
+    if (track) {
+      disposeActiveLevel();
+      skater?.reset({ trackPreview: true, victory: false, groundY: 0 });
+    }
+    syncCityButtons();
+    audio.play("ui-select", { bus: "ui", volume: 0.75 });
+    audio.setCityAmbience(activeLevel.id);
+    loadAndMountHeroScene(activeLevel);
+  };
+
+  const buildStartScreenDOM = () => {
+    if (!startEl) return;
+    const cityPillsHtml = LEVELS.map(
+      (lvl) =>
+        `<button type="button" class="skate-pill skate-pill--compact" data-start-city="${lvl.id}" aria-pressed="${lvl.id === activeLevel.id}">${lvl.name.split(",")[0]}</button>`
+    ).join("");
+    startEl.innerHTML = `
+      <div class="skate-start-top">
+        <div class="skate-start-brand">
+          <a href="/" class="skate-pill skate-pill--compact">← Back</a>
+          <h1 class="skate-start-title">Skate</h1>
+        </div>
+        <div class="skate-start-controls">
+          <button type="button" class="skate-pill skate-pill--compact" data-start-sound aria-pressed="${!audio.isMuted()}">${audio.isMuted() ? "Muted" : "Sound"}</button>
+          <button type="button" class="skate-pill skate-pill--compact" data-start-assist aria-pressed="false">Draw tricks</button>
+          <button type="button" class="skate-pill skate-pill--compact" data-start-ps1 aria-pressed="true">PS1 FX</button>
+        </div>
+      </div>
+      <div class="skate-start-bottom">
+        <div class="skate-city-row" role="group" aria-label="Choose city">${cityPillsHtml}</div>
+        <p class="skate-start-route">${activeLevel.name} · ${activeLevel.subtitle}</p>
+        <div class="skate-skin-row" role="group" aria-label="Character skin">
+          <button type="button" class="skate-skin-chip" data-skin="winter" aria-pressed="${activeSkinId === "winter"}">
+            <span class="skate-skin-thumb">${winterThumb ? `<img src="${winterThumb}" alt="" role="presentation" />` : ""}</span>
+            <span>Winter</span>
+          </button>
+          <button type="button" class="skate-skin-chip" data-skin="summer" aria-pressed="${activeSkinId === "summer"}">
+            <span class="skate-skin-thumb">${summerThumb ? `<img src="${summerThumb}" alt="" role="presentation" />` : ""}</span>
+            <span>Summer</span>
+          </button>
+        </div>
+        <button type="button" class="skate-pill skate-pill--solid skate-pill--wide" data-start-play>
+          Play ${activeLevel.name.split(",")[0]}
+        </button>
+        <p class="skate-start-hint">Collect ${activeLevel.pickupLabel} &amp; spell ${activeLevel.word} · Swipe to move, draw tricks off kickers</p>
+      </div>
+    `;
+
+    startEl.querySelector("[data-start-play]")?.addEventListener("click", () => {
+      audio.unlock();
+      audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
+      startLevelRun(activeLevel);
+    });
+    startEl.querySelector("[data-start-sound]")?.addEventListener("click", () => {
+      audio.unlock();
+      audio.setMuted(!audio.isMuted());
+      if (!audio.isMuted()) audio.play("ui-toggle", { bus: "ui", volume: 0.75 });
+      syncStartButtons();
+      syncPauseButtons();
+    });
+    startEl.querySelector("[data-start-ps1]")?.addEventListener("click", () => {
+      audio.unlock();
+      gameRenderer.setPS1Enabled(!gameRenderer.isPS1Enabled());
+      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
+      syncStartButtons();
+    });
+    startEl.querySelector("[data-start-assist]")?.addEventListener("click", () => {
+      audio.unlock();
+      keyboardAssist = !keyboardAssist;
+      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
+      syncStartButtons();
+    });
+    for (const btn of startEl.querySelectorAll("[data-start-city]")) {
+      btn.addEventListener("click", () => handleCitySelect(btn.dataset.startCity));
+    }
+    for (const chip of startEl.querySelectorAll(".skate-skin-chip[data-skin]")) {
+      chip.addEventListener("click", () => handleSkinSelect(chip.dataset.skin));
+    }
+    syncStartButtons();
+    syncCityButtons();
+  };
+
+  const showCompleteScreen = () => {
+    if (!completeEl) return;
+    const c = collectibles?.getCounts() || {
+      pickupsCollected: 0,
+      pickupsTotal: 0,
+      lettersCollected: 0,
+      lettersTotal: activeLevel.word.length,
+    };
+    const currIdx = LEVELS.findIndex((l) => l.id === activeLevel.id);
+    const nextLevel = LEVELS[(currIdx + 1) % LEVELS.length];
+    completeEl.innerHTML = `
+      <div class="skate-complete-card">
+        <h1 class="skate-complete-title">${activeLevel.name}</h1>
+        <dl class="skate-complete-stats">
+          <dt>Score</dt><dd>${Math.floor(score).toLocaleString("en-US")}</dd>
+          <dt>${activeLevel.pickupLabel}</dt><dd>${c.pickupsCollected} / ${c.pickupsTotal}</dd>
+          <dt>${activeLevel.word}</dt><dd>${c.lettersCollected} / ${c.lettersTotal}${wordBonusEarned ? " ★" : ""}</dd>
+          <dt>Tricks landed</dt><dd>${tricksLanded}</dd>
+          <dt>Max combo</dt><dd>×${maxCombo}</dd>
+          <dt>Stumbles</dt><dd>${stumbles}</dd>
+        </dl>
+        <div class="skate-complete-actions">
+          <button type="button" class="skate-pill skate-pill--solid skate-pill--wide" data-complete-next>Next city: ${nextLevel.name.split(",")[0]} →</button>
+          <button type="button" class="skate-pill skate-pill--wide" data-complete-replay>Replay</button>
+          <button type="button" class="skate-pill skate-pill--wide" data-complete-menu>Back to menu</button>
+        </div>
+      </div>
+    `;
+    completeEl.querySelector("[data-complete-next]")?.addEventListener("click", () => {
+      audio.unlock();
+      audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
+      startLevelRun(nextLevel);
+    });
+    completeEl.querySelector("[data-complete-replay]")?.addEventListener("click", () => {
+      audio.unlock();
+      audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
+      startLevelRun(activeLevel);
+    });
+    completeEl.querySelector("[data-complete-menu]")?.addEventListener("click", () => {
+      audio.unlock();
+      audio.play("ui-pause-close", { bus: "ui", volume: 0.75 });
+      goToStartScreen();
+    });
+    audio.play("run-finish", { bus: "ui", volume: 0.92 });
+    setState("level-complete");
+    input.setMode("ui");
+    if (input.getInputSource() !== "touch") {
+      menuNav.focusDefault({ notify: false });
+    }
+  };
+
+  const beginCountdown = () => {
+    track?.reset();
+    collectibles?.reset();
+    snapChaseCamera();
+    skater?.startIntro({
+      groundY: track ? track.getGroundHeight(11.5) : 0,
+    });
+    score = 0;
+    distance = 0;
+    combo = 1;
+    maxCombo = 1;
+    kickersHit = 0;
+    tricksLanded = 0;
+    stumbles = 0;
+    wordBonusEarned = false;
+    countdownStep = 3;
+    countdownTimer = 0.55;
+    syncWordSlots(0);
+    syncHud();
+    if (countdownEl) {
+      countdownEl.textContent = "3";
+      countdownEl.hidden = false;
+    }
+    audio.play("run-count-tick", { bus: "ui", volume: 0.8 });
+    setState("level-intro");
+    input.setMode("ui");
+  };
+
+  const startLevelRun = async (levelDef) => {
+    cancelKickerSlowMo(true);
+    if (loader.hasCached(levelDef.landmarksUrl)) {
+      if (!track || activeLevel.id !== levelDef.id) {
+        mountLevel(levelDef, loader.getCached(levelDef.landmarksUrl));
+      }
+      beginCountdown();
+      return;
+    }
+
+    setState("level-loading");
+    input.setMode("ui");
+    loadingScreen.show(levelDef.loadingTitle || `Loading ${levelDef.name}…`);
+    try {
+      const res = await loader.loadManifest(
+        [{ key: "landmarks", label: `${levelDef.name} landmarks`, url: levelDef.landmarksUrl, weight: 1, kind: "gltf" }],
+        (progress) => loadingScreen.update(progress)
+      );
+      if (disposed) return;
+      mountLevel(levelDef, res.landmarks);
+      loadingScreen.hide();
+      beginCountdown();
+    } catch (err) {
+      if (disposed) return;
+      console.error("Failed to load level:", err);
+      loadingScreen.showError(err?.message || `Couldn't load ${levelDef.name}.`, () => startLevelRun(levelDef));
+      if (input.getInputSource() !== "touch") {
+        menuNav.focusDefault({ notify: false });
+      }
+    }
+  };
+
+  const goToStartScreen = () => {
+    cancelKickerSlowMo(true);
+    snapChaseCamera();
+    disposeActiveLevel();
+    skater?.reset({
+      trackPreview: true,
+      victory: false,
+      groundY: 0,
+    });
+    score = 0;
+    distance = 0;
+    combo = 1;
+    maxCombo = 1;
+    kickersHit = 0;
+    tricksLanded = 0;
+    stumbles = 0;
+    wordBonusEarned = false;
+    countdownStep = 0;
+    setState("start-screen");
+    input.setMode("ui");
+    syncSkinChips(null);
+    syncCityButtons();
+    if (input.getInputSource() !== "touch") {
+      menuNav.focusDefault({ notify: false });
+    }
+    audio.setPaused(false);
+    audio.setCityAmbience(activeLevel.id);
+    loadAndMountHeroScene(activeLevel);
+  };
+
+  const handleCollisions = () => {
+    if (!skater || !track) return;
+    const s = skater.getState();
+    const sBox = skater.getAABB();
+
+    if (!kickerCtx) {
+      for (const kicker of track.getActiveKickers()) {
+        if (kicker.triggered) continue;
+        const lead = kicker.triggerLead || 7.5;
+        if (
+          s.laneIndex === kicker.lane &&
+          s.grounded &&
+          s.z <= kicker.worldZ + lead &&
+          s.z >= kicker.worldZ + 0.4
+        ) {
+          kicker.triggered = true;
+          beginStage1Ollie(kicker);
+          break;
+        }
+      }
+    }
+
+    for (const obs of track.getActiveObstacles()) {
+      if (obs.hit) continue;
+      const gY = track.getGroundHeight(obs.worldZ);
+      const oBox = track.getColliderBounds(obs, obs.worldZ, gY);
+      if (!oBox) continue;
+      if (!aabbIntersects(sBox, oBox)) continue;
+
+      const xOverlap = Math.min(sBox.maxX, oBox.maxX) - Math.max(sBox.minX, oBox.minX);
+      const isSideClip = xOverlap < 0.34 && s.laneIndex !== s.prevLaneIndex;
+      if (skater.triggerStumble(isSideClip)) {
+        if (kickerCtx) cancelKickerSlowMo(true);
+        else resetTrickCamera();
+        obs.hit = true;
+        stumbles += 1;
+        combo = 1;
+        audio.play(isSideClip ? "collide-side-clip" : "collide-stumble", {
+          bus: "world",
+          volume: isSideClip ? 0.82 : 0.9,
+        });
+        navigator.vibrate?.([28, 35, 20]);
+        showToast(isSideClip ? "SIDE CLIP" : "STUMBLE!", 850);
+      }
+    }
+  };
+
+  const loop = createGameLoop({
+    onFixedUpdate: ({ simDt, realDt, elapsed }) => {
+      const gpSnapshot = input.pollGamepad(realDt);
+      if (!skater || state === "paused") return;
+
+      if (state === "level-intro") {
+        countdownTimer -= realDt;
+        if (countdownTimer <= 0) {
+          countdownStep -= 1;
+          if (countdownStep > 0) {
+            if (countdownEl) countdownEl.textContent = String(countdownStep);
+            audio.play("run-count-tick", { bus: "ui", volume: 0.8 });
+            countdownTimer = 0.55;
+          } else {
+            if (countdownEl) countdownEl.textContent = "GO!";
+            audio.play("run-count-go", { bus: "ui", volume: 0.9 });
+            skater?.finishIntroAndPush(2);
+            setState("running");
+            input.setMode("gameplay");
+            window.setTimeout(() => {
+              if (countdownEl) countdownEl.hidden = true;
+            }, 320);
+          }
+        }
+        const introZ = skater.getState().z;
+        skater.update({
+          simDt: realDt,
+          realDt,
+          groundY: track ? track.getGroundHeight(introZ) : 0,
+          trackLength: track?.trackLength || activeLevel.trackLength,
+          running: false,
+          intro: true,
+        });
+        track?.update(skater.getState().z, 0, elapsed);
+        const introState = skater.getState();
+        audio.updateRoll({
+          active: introState.boardOnGround,
+          grounded: introState.boardOnGround,
+          speed: introState.speed,
+          surface: activeLevel.id === "umea" ? "cobble" : "asphalt",
+        });
+        return;
+      }
+
+      if (state === "running" && track) {
+        const sBefore = skater.getState();
+        const groundY = track.getGroundHeight(sBefore.z);
+        const groundSlope = track.getGroundHeight(sBefore.z - 4.0) - groundY;
+        skater.update({
+          simDt,
+          realDt,
+          groundY,
+          groundSlope,
+          trackLength: track.trackLength,
+          running: true,
+        });
+
+        const s = skater.getState();
+        distance = Math.min(track.trackLength, Math.max(0, -s.z));
+        score += s.speed * simDt * 1.4;
+
+        if (kickerCtx) {
+          if (kickerCtx.stage === 1 || kickerCtx.stage === 2) {
+            gestureRecognizer?.pollGamepad(gpSnapshot, realDt);
+            if (kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2)) {
+              kickerCtx.remainingRealSec -= realDt;
+              if (kickerCtx.remainingRealSec <= 0) {
+                if (kickerCtx.stage === 1) resolveStage1Miss(kickerCtx);
+                else resolveStage2Miss();
+              }
+            }
+          } else if (kickerCtx.awaitingStage2) {
+            if (s.grounded) kickerCtx = null;
+            else if (s.y >= groundY + 0.72 && s.vy > 0) beginStage2AirTrick(kickerCtx);
+          }
+        }
+
+        track.update(s.z, simDt, elapsed);
+        collectibles?.update({
+          simDt,
+          realDt,
+          elapsed,
+          skaterState: s,
+          getGroundHeight: track.getGroundHeight,
+        });
+        handleCollisions();
+        audio.updateRoll({
+          active: true,
+          grounded: s.grounded,
+          speed: s.speed,
+          surface: activeLevel.id === "umea" ? "cobble" : "asphalt",
+        });
+        syncHud();
+
+        if (distance >= track.trackLength) {
+          cancelKickerSlowMo(true);
+          skater.setVictoryMode(true);
+          showCompleteScreen();
+        }
+        return;
+      }
+
+      audio.updateRoll({ active: false, grounded: false, speed: 0 });
+      skater.update({
+        simDt: realDt * 0.75,
+        realDt,
+        groundY: track ? track.getGroundHeight(skater.getState().z) : 0,
+        trackLength: track?.trackLength || activeLevel.trackLength,
+        running: false,
+      });
+    },
+    onRender: ({ realDt, elapsed }) => {
+      const cam = gameRenderer.camera;
+      const reducedMotion = prefersReducedMotion();
+
+      if (skater) {
+        const s = skater.getState();
+        if (state === "start-screen" || state === "boot-loading" || state === "level-loading") {
+          heroScene?.update?.(elapsed);
+          const orbit = Math.sin(elapsed * 0.45) * 0.42;
+          if (Math.abs(cam.fov - 52) > 0.05) {
+            cam.fov = 52;
+            cam.updateProjectionMatrix();
+          }
+          cam.position.set(s.x + orbit, s.y + 1.32, s.z + 3.45);
+          cam.lookAt(s.x, s.y + 0.62, s.z - 0.5);
+        } else if (state === "level-complete") {
+          const orbit = Math.sin(elapsed * 0.7) * 0.9;
+          if (Math.abs(cam.fov - 52) > 0.05) {
+            cam.fov = 52;
+            cam.updateProjectionMatrix();
+          }
+          cam.position.set(s.x + orbit, s.y + 1.8, s.z + 4.5);
+          cam.lookAt(s.x, s.y + 1.0, s.z);
+        } else {
+          const inSlowMo = Boolean(kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2));
+          if (!inSlowMo && trickCam.holdTimer > 0) {
+            trickCam.holdTimer -= realDt;
+            if (trickCam.holdTimer <= 0 || s.grounded || s.vy < -2.4 || state !== "running") {
+              resetTrickCamera();
+            }
+          }
+          if (inSlowMo || trickCam.mode !== "none") {
+            trickCam.elapsed += realDt;
+          }
+
+          const groundY = track ? track.getGroundHeight(s.z) : 0;
+          const isStage2 = kickerCtx?.stage === 2 || trickCam.mode === "stage2-showcase";
+          const isStage1 = kickerCtx?.stage === 1 || trickCam.mode === "stage1-pop";
+
+          let tOffX;
+          let tOffY;
+          let tOffZ;
+          let tLookX;
+          let tLookY;
+          let tLookZ;
+          let tFov;
+          let tRoll;
+          let damp;
+
+          if (isStage2) {
+            const orbit = reducedMotion ? 0 : Math.sin(trickCam.elapsed * 1.7) * 0.32;
+            tOffX = trickCam.side * 1.56 + orbit * 0.4;
+            tOffY = Math.max(groundY + 0.46 - s.y, -0.12);
+            tOffZ = 1.82 - (reducedMotion ? 0 : Math.min(0.3, trickCam.elapsed * 0.18));
+            tLookX = 0;
+            tLookY = 0.32;
+            tLookZ = 0.0;
+            tFov = 34;
+            tRoll = reducedMotion ? 0 : -trickCam.side * 0.12;
+            damp = 10.0;
+          } else if (isStage1) {
+            const orbit = reducedMotion ? 0 : Math.sin(trickCam.elapsed * 1.4) * 0.22;
+            tOffX = trickCam.side * 1.46 + orbit * 0.35;
+            tOffY = Math.max(groundY + 0.44 - s.y, 0.62);
+            tOffZ = 2.05 - (reducedMotion ? 0 : Math.min(0.26, trickCam.elapsed * 0.16));
+            tLookX = 0;
+            tLookY = 0.34;
+            tLookZ = -0.18;
+            tFov = 36;
+            tRoll = reducedMotion ? 0 : -trickCam.side * 0.095;
+            damp = 9.5;
+          } else {
+            const aheadY = track ? track.getGroundHeight(s.z - 6.0) : s.y;
+            const lookYWorld = Math.max(s.y, aheadY) * 0.55 + Math.min(s.y, aheadY) * 0.45 + 1.05;
+            tOffX = -0.38 * s.x;
+            tOffY = 3.05;
+            tOffZ = 6.4;
+            tLookX = -0.55 * s.x;
+            tLookY = lookYWorld - s.y;
+            tLookZ = -5.2;
+            tFov = 52;
+            tRoll = 0;
+            damp = 6.2;
+          }
+
+          if (!camState.initialized) {
+            camState.offX = tOffX;
+            camState.offY = tOffY;
+            camState.offZ = tOffZ;
+            camState.lookX = tLookX;
+            camState.lookY = tLookY;
+            camState.lookZ = tLookZ;
+            camState.roll = tRoll;
+            camState.initialized = true;
+            cam.fov = tFov;
+            cam.updateProjectionMatrix();
+          } else {
+            const k = 1 - Math.exp(-damp * realDt);
+            camState.offX += (tOffX - camState.offX) * k;
+            camState.offY += (tOffY - camState.offY) * k;
+            camState.offZ += (tOffZ - camState.offZ) * k;
+            camState.lookX += (tLookX - camState.lookX) * k;
+            camState.lookY += (tLookY - camState.lookY) * k;
+            camState.lookZ += (tLookZ - camState.lookZ) * k;
+            camState.roll += (tRoll - camState.roll) * k;
+
+            const fovRate = tFov < cam.fov ? 9.0 : 6.5;
+            if (Math.abs(cam.fov - tFov) > 0.04) {
+              cam.fov += (tFov - cam.fov) * (1 - Math.exp(-fovRate * realDt));
+              cam.updateProjectionMatrix();
+            }
+          }
+
+          cam.position.set(s.x + camState.offX, s.y + camState.offY, s.z + camState.offZ);
+          cam.lookAt(s.x + camState.lookX, s.y + camState.lookY, s.z + camState.lookZ);
+          if (Math.abs(camState.roll) > 1e-4) cam.rotateZ(camState.roll);
+        }
+      }
+
+      gameRenderer.render();
+      gestureOverlay?.update(realDt);
+    },
+    onVisibilityPause: () => {
+      if (state === "running" || state === "level-intro") {
+        openPause();
+      }
+    },
+  });
+
+  Object.defineProperty(window, "__skateDebug", {
+    configurable: true,
+    get: () => {
+      const s = skater?.getState() || {};
+      const stats = gameRenderer.getStats();
+      const c = collectibles?.getCounts() || {};
+      return {
+        state,
+        level: activeLevel.id,
+        skin: activeSkinId,
+        ps1Enabled: gameRenderer.isPS1Enabled(),
+        keyboardAssist,
+        z: s.z ?? 0,
+        x: s.x ?? 0,
+        y: s.y ?? 0,
+        lane: s.laneIndex ?? 1,
+        speed: s.speed ?? 0,
+        anim: s.currentAnim ?? null,
+        activeTrick: s.activeTrick ?? null,
+        kickerStage: kickerCtx?.stage ?? null,
+        trickCamMode: trickCam.mode,
+        camFov: Number(gameRenderer.camera.fov.toFixed(1)),
+        score: Math.floor(score),
+        distance: Math.floor(distance),
+        combo,
+        pickups: c.pickupsCollected ?? 0,
+        pickupsTotal: c.pickupsTotal ?? 0,
+        lettersCollected: c.lettersCollected ?? 0,
+        lettersTotal: c.lettersTotal ?? 0,
+        lettersMask: c.lettersMask ?? 0,
+        drawCalls: stats.drawCalls,
+        triangles: stats.triangles,
+      };
+    },
+  });
+
+  const boot = async () => {
+    setState("boot-loading");
+    loadingScreen.show("Loading skater & board…");
+
+    const initialSkin = SKINS.find((s) => s.id === activeSkinId) || SKINS[0];
+    try {
+      const loaded = await loader.loadManifest(
+        [
+          {
+            key: "skin",
+            label: `${initialSkin.label} character`,
+            url: initialSkin.glbUrl,
+            weight: 1.5,
+            kind: "gltf",
+          },
+          ...CORE_ASSETS,
+          {
+            key: "initialLandmarks",
+            label: `${activeLevel.name} scene`,
+            url: activeLevel.landmarksUrl,
+            weight: 1,
+            kind: "gltf",
+          },
+        ],
+        (progress) => loadingScreen.update(progress)
+      );
+
+      if (disposed) return;
+      collectiblesGltf = loaded.collectibles;
+
+      skater = createSkater({
+        scene: gameRenderer.scene,
+        heroUniforms: gameRenderer.heroUniforms,
+        initialSkinId: initialSkin.id,
+        skinGltf: loaded.skin,
+        skateboardGltf: loaded.skateboard,
+        skateAnimsGltf: loaded.skateAnims,
+        onPush: () => audio.play("skate-push", { bus: "world", volume: 0.72 }),
+        onCarve: () => audio.play("skate-carve", { bus: "world", volume: 0.58 }),
+        onHop: () => audio.play("skate-hop", { bus: "world", volume: 0.82 }),
+        onDuck: () => audio.play("skate-duck", { bus: "world", volume: 0.65 }),
+        onLand: (hard) =>
+          audio.play("skate-land", { bus: "world", volume: hard ? 0.9 : 0.62 }),
+        onBoardDrop: () =>
+          audio.play("skate-land", { bus: "world", volume: 0.72 }),
+      });
+
+      gameRenderer.setEnvironment(activeLevel.environment);
+      audio.setCityAmbience(activeLevel.id);
+      mountHeroScene(activeLevel, loaded.initialLandmarks);
+      buildStartScreenDOM();
+      loadingScreen.hide();
+      setState("start-screen");
+      if (input.getInputSource() !== "touch") {
+        menuNav.focusDefault({ notify: false });
+      }
+      loop.start();
+    } catch (err) {
+      if (disposed) return;
+      console.error("Failed to boot /skate:", err);
+      loadingScreen.showError(err?.message || "Couldn't load game assets.", boot);
+      if (input.getInputSource() !== "touch") {
+        menuNav.focusDefault({ notify: false });
+      }
+    }
+  };
+
+  boot();
+
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    if (toastTimer) window.clearTimeout(toastTimer);
+    cancelKickerSlowMo(true);
+    window.removeEventListener("pointerdown", onFirstUserGesture);
+    window.removeEventListener("pointerdown", onPointerDownFocus);
+    window.removeEventListener("keydown", onFirstUserGesture);
+    audio.dispose();
+    gestureRecognizer?.dispose();
+    gestureOverlay?.dispose();
+    loop.dispose();
+    input.dispose();
+    skater?.dispose();
+    disposeHeroScene();
+    disposeActiveLevel();
+    loader.dispose();
+    gameRenderer.dispose();
+    pauseDialog?.removeEventListener("cancel", onPauseCancel);
+    if (!supportsClosedBy && pauseDialog) {
+      pauseDialog.removeEventListener("pointerdown", onPauseDown);
+      pauseDialog.removeEventListener("pointerup", onPauseUp);
+    }
+    delete window.__skateDebug;
+  };
+
+  window.addEventListener("pagehide", cleanup, { once: true });
+  return { cleanup };
+}
