@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { createPS1Material } from "../../ps1/ps1-material.js";
 import { LANE_X } from "../entities/skater.js";
 import { createPedestrianFactory } from "./pedestrians.js";
+import { createCityTrafficFactory } from "./city-traffic.js";
 
 export const MONTREAL_LENGTH = 1550;
 const CHUNK_LEN = 30;
@@ -72,43 +73,63 @@ function addKickerArc(out, lane, lipZ, heightBoost = 1.0, count = 5) {
   }
 }
 
-// Hand-authored Montréal kickers & obstacles across 3 acts (52 chunks x 30m = 1560m)
+function addRailRibbon(out, lane, centerZ, length, railHeight = 0.74, step = 4.0) {
+  for (let z = centerZ + length * 0.42; z >= centerZ - length * 0.42; z -= step) {
+    out.push({ x: LANE_X[lane], y: railHeight + 0.65, z });
+  }
+}
+
+// Hand-authored Montréal kickers, grind rails, bus squeeze corridors & obstacles
 const AUTHORED_SPECS = [
   // Act 1: Mile End / Fairmount (0..450m)
   { kind: "low", meshName: "Mtl_OrangeCone", lane: 0, worldZ: -66 },
-  { kind: "low", meshName: "Mtl_Sawhorse", lane: 2, worldZ: -118 },
+  { kind: "rail", lane: 2, worldZ: -95, length: 18, height: 0.74 },
+  { kind: "low", meshName: "Mtl_Sawhorse", lane: 0, worldZ: -128 },
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 2, worldZ: -140, moveSpeed: -4.0, ry: 0, carColor: 0x2e6bb0 },
   { kind: "low", meshName: "Mtl_OrangeCone", lane: 1, worldZ: -154 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 1, worldZ: -195, stage2Trick: null, heightBoost: 1.0 }, // Ollie tutorial #1 (N!)
-  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -195 },
-  { kind: "low", meshName: "Mtl_Sawhorse", lane: 1, worldZ: -250 },
-  { kind: "low", meshName: "Mtl_OrangeCone", lane: 0, worldZ: -285 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -195, halfZ: 3.1 },
+  // Bus Squeeze Corridor #1: only center lane 1 open
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -260, halfZ: 3.1 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 2, worldZ: -260, halfZ: 3.1 },
+  { kind: "low", meshName: "Mtl_OrangeCone", lane: 0, worldZ: -292 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 2, worldZ: -330, stage2Trick: null, heightBoost: 1.0 }, // Ollie tutorial #2
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 0, worldZ: -352, moveSpeed: 4.6, ry: Math.PI, carColor: 0xf4f4f6, taxi: true },
   { kind: "high", meshName: "Mtl_Scaffolding", lane: 0, worldZ: -368 },
-  { kind: "low", meshName: "Mtl_OrangeCone", lane: 1, worldZ: -418 },
+  { kind: "low", meshName: "Mtl_OrangeCone", lane: 1, worldZ: -414 },
+  { kind: "rail", lane: 0, worldZ: -440, length: 20, height: 0.74 },
 
   // Act 2: Mont-Royal & Jeanne-Mance (450..1050m)
-  { kind: "full", meshName: "Mtl_StmBus", lane: 2, worldZ: -485 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 2, worldZ: -485, halfZ: 3.1 },
   { kind: "low", meshName: "Mtl_Sawhorse", lane: 0, worldZ: -492 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 1, worldZ: -540, stage2Trick: "pop-shuvit", heightBoost: 1.05 }, // R!
-  { kind: "high", meshName: "Mtl_Scaffolding", lane: 1, worldZ: -612 },
-  { kind: "low", meshName: "Mtl_OrangeCone", lane: 0, worldZ: -640 },
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 0, worldZ: -575, moveSpeed: 5.0, ry: Math.PI, carColor: 0x9e322e },
+  // Bus Squeeze Corridor #2: only right lane 2 open
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -625, halfZ: 3.1 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 1, worldZ: -625, halfZ: 3.1 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 2, worldZ: -690, stage2Trick: "kickflip", heightBoost: 1.08 }, // A!
-  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -745 },
-  { kind: "low", meshName: "Mtl_Sawhorse", lane: 2, worldZ: -788 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -745, halfZ: 3.1 },
+  { kind: "rail", lane: 2, worldZ: -790, length: 20, height: 0.74 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 1, worldZ: -840, stage2Trick: "heelflip", heightBoost: 1.08 }, // C!
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 0, worldZ: -865, moveSpeed: 5.2, ry: Math.PI, carColor: 0x264b3c },
   { kind: "high", meshName: "Mtl_Scaffolding", lane: 0, worldZ: -910 },
   { kind: "high", meshName: "Mtl_Scaffolding", lane: 2, worldZ: -910 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 1, worldZ: -975, stage2Trick: "indy-grab", heightBoost: 1.08 }, // T!
 
   // Act 3: Lower Parc & Downtown Approach (1050..1550m)
-  { kind: "full", meshName: "Mtl_StmBus", lane: 1, worldZ: -1075 },
-  { kind: "low", meshName: "Mtl_Sawhorse", lane: 0, worldZ: -1110 },
-  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -1140 },
-  { kind: "low", meshName: "Mtl_OrangeCone", lane: 1, worldZ: -1188 },
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 0, worldZ: -1035, moveSpeed: 5.4, ry: Math.PI, carColor: 0xf4f4f6, taxi: true },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 1, worldZ: -1075, halfZ: 3.1 },
+  // Bus Squeeze Corridor #3: double-length STM bus canyon, only right lane 2 open (letter I!)
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -1132, halfZ: 3.1 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 1, worldZ: -1132, halfZ: 3.1 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 0, worldZ: -1146, halfZ: 3.1 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 1, worldZ: -1146, halfZ: 3.1 },
+  { kind: "low", meshName: "Mtl_OrangeCone", lane: 1, worldZ: -1192 },
   { kind: "high", meshName: "Mtl_Scaffolding", lane: 2, worldZ: -1225 },
-  { kind: "low", meshName: "Mtl_Sawhorse", lane: 1, worldZ: -1265 },
+  { kind: "rail", lane: 1, worldZ: -1265, length: 22, height: 0.74 },
+  { kind: "moving", meshName: "Mtl_TrafficCar", lane: 2, worldZ: -1275, moveSpeed: -4.2, ry: 0, carColor: 0x2e6bb0 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 1, worldZ: -1320, stage2Trick: "kickflip", heightBoost: 1.1 }, // O!
-  { kind: "full", meshName: "Mtl_StmBus", lane: 2, worldZ: -1372 },
+  { kind: "full", meshName: "Mtl_StmBus", lane: 2, worldZ: -1372, halfZ: 3.1 },
   { kind: "low", meshName: "Mtl_OrangeCone", lane: 0, worldZ: -1392 },
   { kind: "kicker", meshName: "Mtl_RoadworkKicker", lane: 0, worldZ: -1418, stage2Trick: "heelflip", heightBoost: 1.08 },
   { kind: "low", meshName: "Mtl_Sawhorse", lane: 2, worldZ: -1495 },
@@ -116,35 +137,33 @@ const AUTHORED_SPECS = [
 
 function buildPickups() {
   const out = [];
-  // Act 1 (~65 bagels)
+  // Act 1
   addRibbon(out, 1, -35, -75, 6.5);
-  addRibbon(out, 2, -85, -110, 6.5);
+  addRailRibbon(out, 2, -95, 18);
   addRibbon(out, 1, -125, -182, 7.0);
   addKickerArc(out, 1, -195, 1.0, 5);
-  addRibbon(out, 2, -225, -275, 6.5);
+  addRibbon(out, 1, -238, -280, 6.5); // guides through STM squeeze #1
   addRibbon(out, 1, -295, -318, 6.5);
   addKickerArc(out, 2, -330, 1.0, 5);
   addRibbon(out, 0, -350, -405, 7.0);
-  addRibbon(out, 2, -415, -455, 6.5);
+  addRailRibbon(out, 0, -440, 20);
 
-  // Act 2 (~85 bagels)
+  // Act 2
   addRibbon(out, 1, -468, -525, 7.0);
   addKickerArc(out, 1, -540, 1.05, 5);
-  addRibbon(out, 0, -565, -600, 6.5);
-  addRibbon(out, 2, -622, -678, 7.0);
+  addRibbon(out, 2, -595, -660, 6.8); // guides through STM squeeze #2
   addKickerArc(out, 2, -690, 1.08, 5);
-  addRibbon(out, 1, -720, -780, 6.8);
-  addRibbon(out, 1, -792, -826, 6.8);
+  addRibbon(out, 1, -720, -770, 6.8);
+  addRailRibbon(out, 2, -790, 20);
   addKickerArc(out, 1, -840, 1.08, 5);
   addRibbon(out, 1, -870, -960, 7.2);
   addKickerArc(out, 1, -975, 1.08, 5);
   addRibbon(out, 1, -1005, -1042, 7.0);
 
-  // Act 3 (~60 bagels)
-  addRibbon(out, 2, -1055, -1125, 7.0);
-  addRibbon(out, 2, -1148, -1208, 7.0);
-  addRibbon(out, 1, -1218, -1255, 7.2);
-  addRibbon(out, 1, -1278, -1308, 6.8);
+  // Act 3
+  addRibbon(out, 2, -1055, -1195, 7.0); // guides through double STM squeeze #3
+  addRibbon(out, 1, -1218, -1245, 7.2);
+  addRailRibbon(out, 1, -1265, 22);
   addKickerArc(out, 1, -1320, 1.1, 5);
   addRibbon(out, 0, -1350, -1382, 6.8);
   addKickerArc(out, 0, -1418, 1.08, 5);
@@ -218,6 +237,13 @@ export const MONTREAL_LEVEL = {
           x: LANE_X[s.lane],
           worldZ: s.worldZ,
           localZ: s.worldZ - startZ,
+          length: s.length,
+          height: s.height,
+          halfZ: s.halfZ,
+          moveSpeed: s.moveSpeed || 0,
+          carColor: s.carColor,
+          taxi: Boolean(s.taxi),
+          ry: s.ry ?? 0,
           launchVy: 12.2 * (s.heightBoost || 1.0),
           stage2Trick: s.stage2Trick ?? null,
           heightBoost: s.heightBoost ?? 1.0,
@@ -230,13 +256,21 @@ export const MONTREAL_LEVEL = {
     return out;
   },
 
-  buildObstacleMesh(spec, templateMap, fallbackFactory) {
+  buildObstacleMesh(spec, templateMap, fallbackFactory, sharedMats) {
+    if (spec.meshName === "Mtl_TrafficCar" && sharedMats?.traffic) {
+      const car = sharedMats.traffic.buildCar({
+        color: spec.carColor ?? 0x2e6bb0,
+        taxi: Boolean(spec.taxi),
+      });
+      if (spec.ry) car.rotation.y = spec.ry;
+      return car;
+    }
     const mesh = cloneTemplate(templateMap, spec.meshName);
     if (mesh) return mesh;
     return fallbackFactory.buildMesh(spec.kind);
   },
 
-  buildChunkScenery(index, chunkGroup, templateMap, worldUniforms, sharedMats) {
+  buildChunkScenery(index, chunkGroup, templateMap, worldUniforms, sharedMats, ctx) {
     const zStart = -index * CHUNK_LEN;
     const isAct1 = zStart > -450;
     const isAct2 = zStart <= -450 && zStart > -1050;
@@ -333,12 +367,48 @@ export const MONTREAL_LEVEL = {
       }
     }
 
-    // Lively Mile End / downtown sidewalk pedestrians on straight acts
-    if (!isAct2 && sharedMats.peds && index % 2 === 0) {
-      sharedMats.peds.spawnCrowd(chunkGroup, [
-        { x: -5.4, z: -6, variant: (index * 3) % 8 },
-        { x: 5.5, z: 4, variant: (index * 5 + 2) % 8 },
-      ]);
+    // Dense lively 3D walking pedestrians & ambient cyclists/cars across ALL 3 acts!
+    if (sharedMats.peds) {
+      const pedSpecs = isAct2
+        ? [
+            { x: -5.4, z: -10, minZ: -14, maxZ: 14, speed: 1.05, dir: -1, variant: (index * 3) % 12 },
+            { x: -6.0, z: 3, minZ: -14, maxZ: 14, speed: 1.55, dir: 1, variant: (index * 5 + 2) % 12 },
+            { x: 5.2, z: -7, minZ: -14, maxZ: 14, speed: 1.2, dir: -1, variant: (index * 7 + 1) % 12 },
+            { x: 5.9, z: 6, minZ: -14, maxZ: 14, speed: 0.9, dir: 1, variant: (index * 2 + 4) % 12 },
+            { x: 5.5, z: -1, minZ: -14, maxZ: 14, speed: 0, yaw: -Math.PI * 0.45, variant: (index + 9) % 12 },
+          ]
+        : [
+            { x: -5.2, z: -11, minZ: -14, maxZ: 14, speed: 1.05, dir: -1, variant: (index * 3) % 12 },
+            { x: -5.9, z: -2, minZ: -14, maxZ: 14, speed: 0.95, dir: 1, variant: (index * 4 + 1) % 12 },
+            { x: -5.4, z: 8, minZ: -14, maxZ: 14, speed: 1.15, dir: -1, variant: (index * 7 + 3) % 12 },
+            { x: 5.2, z: -9, minZ: -14, maxZ: 14, speed: 1.0, dir: 1, variant: (index * 5 + 2) % 12 },
+            { x: 5.9, z: 1, minZ: -14, maxZ: 14, speed: 1.1, dir: -1, variant: (index * 6 + 5) % 12 },
+            { x: 5.4, z: 10, minZ: -14, maxZ: 14, speed: 0.92, dir: 1, variant: (index * 2 + 8) % 12 },
+          ];
+      const walkers = sharedMats.peds.spawnCrowd(chunkGroup, pedSpecs);
+      ctx?.addWalkers?.(walkers);
+    }
+
+    if (sharedMats.traffic) {
+      const ambient = [];
+      // Outer bike-lane cyclists gliding smoothly beside the Avenue du Parc curb
+      const rider = sharedMats.traffic.buildCyclist({
+        frameColor: index % 2 === 0 ? 0xd9382e : 0x2a6fb0,
+        jacketColor: [0x2e648e, 0xd4a428, 0x3b7a57, 0xb84a39][index % 4],
+      });
+      rider.position.set(index % 2 === 0 ? 3.3 : -3.3, 0, -4);
+      if (index % 2 === 1) rider.rotation.y = Math.PI;
+      chunkGroup.add(rider);
+      ambient.push({
+        mesh: rider,
+        minZ: -14,
+        maxZ: 14,
+        speed: 4.4,
+        dir: index % 2 === 0 ? -1 : 1,
+        offset: (index * 7) % 28,
+        sway: true,
+      });
+      ctx?.addAmbientMovers?.(ambient);
     }
   },
 
@@ -394,17 +464,20 @@ export const MONTREAL_LEVEL = {
     flankGeo.rotateX(-Math.PI / 2);
     const parkMat = createPS1Material(null, worldUniforms, { color: 0x3b5932, side: THREE.FrontSide });
     const sidewalkMat = createPS1Material(null, worldUniforms, { color: 0x565450, side: THREE.FrontSide });
-    const peds = createPedestrianFactory();
+    const peds = createPedestrianFactory(worldUniforms);
+    const traffic = createCityTrafficFactory(worldUniforms);
     return {
       flankGeo,
       parkMat,
       sidewalkMat,
       peds,
+      traffic,
       dispose: () => {
         flankGeo.dispose();
         parkMat.dispose();
         sidewalkMat.dispose();
         peds.dispose();
+        traffic.dispose();
       },
     };
   },
@@ -415,7 +488,8 @@ export const MONTREAL_LEVEL = {
     const localGeos = [];
     const localMats = [];
     const localTex = [];
-    const peds = createPedestrianFactory();
+    const peds = createPedestrianFactory(worldUniforms);
+    const traffic = createCityTrafficFactory(worldUniforms);
 
     const roadTex = createMontrealRoadTexture();
     roadTex.repeat.set(1, 11);
@@ -493,44 +567,77 @@ export const MONTREAL_LEVEL = {
     add("Mtl_DowntownSkyline", 2, -1, -72, 0, 0.95, true);
     add("Mtl_BackSkyline", 0, -1.5, -96, 0, 1.08, true);
 
-    // Animated STM buses following right-hand traffic (full off-screen/fog wrap -108..+14!)
+    // Animated STM buses & Montreal cars/taxis following right-hand traffic (full off-screen/fog wrap -108..+14!)
     const movers = [];
     const bus1 = add("Mtl_StmBus", 2.25, 0, -18, Math.PI); // right lane, receding (-Z)
     if (bus1) movers.push({ mesh: bus1, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 18 });
     const bus2 = add("Mtl_StmBus", 2.25, 0, -78, Math.PI); // right lane, receding (-Z)
-    if (bus2) movers.push({ mesh: bus2, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 78 });
+    if (bus2) movers.push({ mesh: bus2, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 58 });
     const busOncoming = add("Mtl_StmBus", -2.25, 0, -56, 0); // left lane, oncoming (+Z, front 40-205 visible!)
-    if (busOncoming) movers.push({ mesh: busOncoming, minZ: -108, maxZ: 14, speed: 6.2, dir: 1, offset: 52 });
+    if (busOncoming) movers.push({ mesh: busOncoming, minZ: -108, maxZ: 14, speed: 6.6, dir: 1, offset: 58 });
 
-    // Animated BIXI cyclists riding on the RIGHT side following the flow of traffic (ry=0 faces -Z!)
+    // Animated BIXI cyclists following right-hand traffic inside the asphalt edge (±3.3)
     const riderSpecs = [
-      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.5, dir: -1, offset: 6 },
-      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.1, dir: -1, offset: 36 },
-      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.7, dir: -1, offset: 68 },
-      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.3, dir: -1, offset: 98 },
+      { x: 3.3, ry: 0, minZ: -108, maxZ: 14, speed: 4.5, dir: -1, offset: 6 },
+      { x: 3.3, ry: 0, minZ: -108, maxZ: 14, speed: 4.1, dir: -1, offset: 30 },
+      { x: 3.3, ry: 0, minZ: -108, maxZ: 14, speed: 4.7, dir: -1, offset: 58 },
+      { x: 3.3, ry: 0, minZ: -108, maxZ: 14, speed: 4.3, dir: -1, offset: 84 },
+      { x: 3.3, ry: 0, minZ: -108, maxZ: 14, speed: 4.6, dir: -1, offset: 108 },
+      { x: -3.3, ry: Math.PI, minZ: -108, maxZ: 14, speed: 4.2, dir: 1, offset: 22 },
     ];
     for (const rs of riderSpecs) {
-      const r = add("Mtl_BixiRider", rs.x, 0, rs.minZ + rs.offset, rs.ry);
-      if (r) movers.push({ mesh: r, ...rs, sway: true });
+      const r =
+        add("Mtl_BixiRider", rs.x, 0, rs.minZ + rs.offset, rs.ry) ||
+        (() => {
+          const c = traffic.buildCyclist({ frameColor: 0xc8372d, jacketColor: 0x2e648e });
+          c.position.set(rs.x, 0, rs.minZ + rs.offset);
+          c.rotation.y = rs.ry;
+          group.add(c);
+          return c;
+        })();
+      movers.push({ mesh: r, ...rs, sway: true });
     }
 
-    // Diverse billboard sidewalk pedestrians walking completely past camera (+10) & into fog (-88)
-    const walkers = peds.spawnCrowd(group, [
-      { x: -5.3, z: -4, minZ: -88, maxZ: 10, speed: 1.05, dir: -1, variant: 0 },
-      { x: -5.8, z: -20, minZ: -88, maxZ: 10, speed: 0.9, dir: 1, variant: 2 },
-      { x: -5.2, z: -38, minZ: -88, maxZ: 10, speed: 1.15, dir: -1, variant: 4 },
-      { x: -5.9, z: -58, minZ: -88, maxZ: 10, speed: 0.95, dir: 1, variant: 6 },
-      { x: -5.4, z: -78, minZ: -88, maxZ: 10, speed: 1.0, dir: -1, variant: 3 },
-      { x: 5.3, z: 2, minZ: -88, maxZ: 10, speed: 1.0, dir: 1, variant: 1 },
-      { x: 5.8, z: -18, minZ: -88, maxZ: 10, speed: 0.85, dir: -1, variant: 5 },
-      { x: 5.4, z: -36, minZ: -88, maxZ: 10, speed: 1.1, dir: 1, variant: 7 },
-      { x: 5.9, z: -56, minZ: -88, maxZ: 10, speed: 0.92, dir: -1, variant: 0 },
-      { x: 5.3, z: -76, minZ: -88, maxZ: 10, speed: 1.05, dir: 1, variant: 4 },
-    ]);
+    const carSpecs = [
+      { x: 2.25, ry: 0, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 96, color: 0xf4f4f6, taxi: true },
+      { x: -2.25, ry: Math.PI, minZ: -108, maxZ: 14, speed: 6.6, dir: 1, offset: 96, color: 0x9e322e, taxi: false },
+      { x: -2.25, ry: Math.PI, minZ: -108, maxZ: 14, speed: 6.6, dir: 1, offset: 18, color: 0x2d5e8c, taxi: false },
+    ];
+    for (const cs of carSpecs) {
+      const car = traffic.buildCar({ color: cs.color, taxi: cs.taxi });
+      car.position.set(cs.x, 0, cs.minZ + cs.offset);
+      car.rotation.y = cs.ry;
+      group.add(car);
+      movers.push({ mesh: car, ...cs });
+    }
+
+    // 24 articulated 3D walking pedestrians filling both sidewalks
+    const walkerSpecs = [];
+    for (let i = 0; i < 12; i += 1) {
+      walkerSpecs.push({
+        x: i % 2 === 0 ? -5.15 : -5.95,
+        z: 8 - i * 8.2,
+        minZ: -92,
+        maxZ: 12,
+        speed: 0.88 + (i % 4) * 0.1,
+        dir: i % 2 === 0 ? -1 : 1,
+        variant: i,
+      });
+      walkerSpecs.push({
+        x: i % 2 === 0 ? 5.15 : 5.95,
+        z: 6 - i * 8.2,
+        minZ: -92,
+        maxZ: 12,
+        speed: 0.92 + ((i + 2) % 4) * 0.1,
+        dir: i % 2 === 0 ? 1 : -1,
+        variant: (i + 5) % 12,
+      });
+    }
+    const walkers = peds.spawnCrowd(group, walkerSpecs);
 
     return {
       group,
-      update: (elapsed = 0, camera = null) => {
+      update: (elapsed = 0) => {
         for (const m of movers) {
           const span = m.maxZ - m.minZ;
           const raw = (m.offset + m.dir * elapsed * m.speed) % span;
@@ -540,10 +647,11 @@ export const MONTREAL_LEVEL = {
             m.mesh.rotation.z = Math.sin(elapsed * 5.2 + m.offset) * 0.045;
           }
         }
-        peds.updateWalkers(walkers, elapsed, camera);
+        peds.updateWalkers(walkers, elapsed);
       },
       dispose: () => {
         peds.dispose();
+        traffic.dispose();
         for (const g of localGeos) g.dispose();
         for (const t of localTex) t.dispose();
         for (const m of localMats) m.dispose();

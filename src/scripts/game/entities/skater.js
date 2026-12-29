@@ -468,6 +468,46 @@ export function createSkater({
   let airTrickBoost = 1;
   let currentLaunchVy = 12.2;
 
+  // Active grind rail state & pooled PS1 sparks
+  let grinding = false;
+  let activeRail = null;
+  let grindBalance = 0;
+  let grindCooldown = 0;
+  let grindSparkTimer = 0;
+  const sparkGeo = new THREE.BoxGeometry(0.055, 0.055, 0.14);
+  const sparkMatGold = new THREE.MeshBasicMaterial({ color: 0xffd43b });
+  const sparkMatWhite = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
+  const sparkMatOrange = new THREE.MeshBasicMaterial({ color: 0xff6b21 });
+  const SPARK_COUNT = 16;
+  const sparkPool = [];
+  for (let i = 0; i < SPARK_COUNT; i += 1) {
+    const sm = new THREE.Mesh(
+      sparkGeo,
+      i % 3 === 0 ? sparkMatWhite : i % 3 === 1 ? sparkMatGold : sparkMatOrange
+    );
+    sm.visible = false;
+    scene.add(sm);
+    sparkPool.push({ mesh: sm, life: 0, maxLife: 0.25, vx: 0, vy: 0, vz: 0 });
+  }
+  const emitSpark = (wx, wy, wz) => {
+    const slot = sparkPool.find((sp) => sp.life <= 0);
+    if (!slot) return;
+    slot.life = 0.16 + Math.random() * 0.14;
+    slot.maxLife = slot.life;
+    slot.mesh.position.set(wx + (Math.random() - 0.5) * 0.18, wy + 0.02, wz + 0.18);
+    slot.vx = (Math.random() - 0.5) * 2.2 - grindBalance * 1.4;
+    slot.vy = 1.4 + Math.random() * 2.4;
+    slot.vz = 2.6 + Math.random() * 3.8;
+    slot.mesh.scale.setScalar(0.85 + Math.random() * 0.7);
+    slot.mesh.visible = true;
+  };
+  const clearSparks = () => {
+    for (const sp of sparkPool) {
+      sp.life = 0;
+      sp.mesh.visible = false;
+    }
+  };
+
   const setSkin = (skinId, gltf) => {
     if (!skinId || !gltf) return false;
     if (skinId === currentSkinId && skinEntries.has(skinId)) return true;
@@ -577,6 +617,12 @@ export function createSkater({
     landAnimTimer = 0;
     activeAirTrick = null;
     airTrickElapsed = 0;
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    grindCooldown = 0;
+    grindSparkTimer = 0;
+    clearSparks();
 
     root.position.set(x, y, z);
     bodyTilt.rotation.set(0, 0, 0);
@@ -778,6 +824,76 @@ export function createSkater({
     return true;
   };
 
+  const startGrind = (rail, groundY = 0) => {
+    if (!rail) return false;
+    grinding = true;
+    activeRail = rail;
+    grindBalance = 0;
+    grindSparkTimer = 0;
+    activeAirTrick = null;
+    kickerPreload = false;
+    duckTimer = 0;
+    stumbleTimer = 0;
+    pendingIntroPushes = 0;
+    straightRunTimer = 0;
+    grounded = false;
+    isKickerAir = false;
+    vy = 0;
+    vx = 0;
+    laneIndex = rail.lane ?? laneIndex;
+    prevLaneIndex = laneIndex;
+    x = rail.x;
+    y = groundY + (rail.height || 0.74);
+    playAnim("SkateCrouch", 0.06, true);
+    return true;
+  };
+
+  const setGrindBalance = (val) => {
+    grindBalance = THREE.MathUtils.clamp(val, -1, 1);
+  };
+
+  const finishGrind = () => {
+    if (!grinding) return;
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    grindCooldown = 0.35;
+    speedBoostTimer = Math.max(speedBoostTimer, 0.65);
+    grounded = false;
+    vy = 4.2;
+    board.boardPivot.rotation.set(0, 0, 0);
+    playAnim("TrickOllie", 0.05, true);
+  };
+
+  const ollieOffGrind = () => {
+    if (!grinding) return false;
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    grindCooldown = 0.4;
+    grounded = false;
+    vy = HOP_VEL * 1.05;
+    activeAirTrick = TRICK_BY_ID.ollie;
+    airTrickElapsed = 0;
+    airTrickDuration = Math.max(0.45, (2 * vy) / Math.abs(GRAVITY));
+    board.boardPivot.rotation.set(0, 0, 0);
+    playAnim("TrickOllie", 0.05, true);
+    onHop?.();
+    return true;
+  };
+
+  const bailFromGrind = (side = 1) => {
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    grindCooldown = 0.65;
+    grounded = false;
+    vy = 2.6;
+    vx = (side >= 0 ? 1 : -1) * 3.5;
+    board.boardPivot.rotation.set(0, 0, 0);
+    triggerStumble(false);
+  };
+
   const startFinishSequence = ({ groundY = 0 } = {}) => {
     activeAirTrick = null;
     kickerPreload = false;
@@ -785,6 +901,10 @@ export function createSkater({
     stumbleTimer = 0;
     pendingIntroPushes = 0;
     straightRunTimer = 0;
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    clearSparks();
     introMode = false;
     previewMode = false;
     victoryMode = false;
@@ -814,6 +934,10 @@ export function createSkater({
     previewMode = victoryMode;
     finishMode = false;
     activeAirTrick = null;
+    grinding = false;
+    activeRail = null;
+    grindBalance = 0;
+    clearSparks();
     bodyTilt.scale.set(1, 1, 1);
     bodyTilt.visible = true;
     if (victoryMode) {
@@ -960,9 +1084,12 @@ export function createSkater({
     }
 
     if (!previewMode && running) {
+      if (grindCooldown > 0) grindCooldown = Math.max(0, grindCooldown - realDt);
       const progress = THREE.MathUtils.clamp(-z / Math.max(trackLength, 1), 0, 1);
       targetSpeed = THREE.MathUtils.lerp(BASE_SPEED_START, BASE_SPEED_END, progress);
-      if (speedBoostTimer > 0) {
+      if (grinding) {
+        targetSpeed *= 1.08;
+      } else if (speedBoostTimer > 0) {
         speedBoostTimer = Math.max(0, speedBoostTimer - simDt);
         targetSpeed *= 1.18;
       }
@@ -975,18 +1102,33 @@ export function createSkater({
       speed += (targetSpeed - speed) * (1 - Math.exp(-speedRate * simDt));
       z -= speed * simDt;
 
-      // Lane spring carving
-      const laneTargetX = LANE_X[laneIndex];
-      const ax = (laneTargetX - x) * LANE_SPRING_K - vx * LANE_SPRING_C;
-      vx += ax * simDt;
-      x += vx * simDt;
+      if (grinding && activeRail) {
+        x += (activeRail.x - x) * (1 - Math.exp(-26 * simDt));
+        vx = 0;
+        y = groundY + (activeRail.height || 0.74);
+        vy = 0;
+        grindSparkTimer -= realDt;
+        if (grindSparkTimer <= 0) {
+          grindSparkTimer = 0.025;
+          emitSpark(x, y, z);
+          if (Math.random() < 0.6) emitSpark(x, y, z);
+        }
+      } else {
+        // Lane spring carving
+        const laneTargetX = LANE_X[laneIndex];
+        const ax = (laneTargetX - x) * LANE_SPRING_K - vx * LANE_SPRING_C;
+        vx += ax * simDt;
+        x += vx * simDt;
+      }
 
       if (carveAnimTimer > 0) carveAnimTimer = Math.max(0, carveAnimTimer - simDt);
       if (landAnimTimer > 0) landAnimTimer = Math.max(0, landAnimTimer - simDt);
 
       // Vertical physics
       if (hopBuffer > 0) hopBuffer = Math.max(0, hopBuffer - realDt);
-      if (!grounded) {
+      if (grinding) {
+        // Vertical position locked to active rail above
+      } else if (!grounded) {
         vy += GRAVITY * simDt;
         y += vy * simDt;
         if (y <= groundY) {
@@ -1057,7 +1199,11 @@ export function createSkater({
           playAnim("SkateCruise", 0.14);
         }
       }
-      if (stumbleTimer > 0) {
+      if (grinding) {
+        bodyTilt.rotation.set(0.06, 0, -grindBalance * 0.46);
+        board.boardPivot.rotation.set(0, 0.24, grindBalance * 0.14);
+        board.boardPivot.position.y = 0;
+      } else if (stumbleTimer > 0) {
         stumbleTimer = Math.max(0, stumbleTimer - realDt);
         if (stumbleTimer === 0 && grounded) {
           playAnim("SkateCruise", 0.16);
@@ -1098,7 +1244,11 @@ export function createSkater({
       const targetScaleY = !hasRealAnims && (duckTimer > 0 || kickerPreload) ? 0.65 : 1.0;
       bodyTilt.scale.y += (targetScaleY - bodyTilt.scale.y) * Math.min(1, realDt * 18);
 
-      if (stumbleTimer > 0) {
+      if (grinding) {
+        bodyTilt.rotation.set(0.06, 0, -grindBalance * 0.46);
+        board.boardPivot.rotation.set(0, 0.24, grindBalance * 0.14);
+        board.boardPivot.position.y = 0;
+      } else if (stumbleTimer > 0) {
         bodyTilt.rotation.set(
           Math.sin(stumbleTimer * 18) * 0.14,
           0,
@@ -1150,6 +1300,21 @@ export function createSkater({
     const shadowScale = THREE.MathUtils.clamp(1 - heightAboveGround * 0.16, 0.34, 1.0);
     shadow.mesh.position.set(x, groundY + 0.025, z);
     shadow.mesh.scale.setScalar(shadowScale);
+
+    // Update trailing PS1 grind sparks
+    for (const sp of sparkPool) {
+      if (sp.life <= 0) continue;
+      sp.life -= realDt;
+      if (sp.life <= 0) {
+        sp.mesh.visible = false;
+        continue;
+      }
+      sp.vy -= 12 * realDt;
+      sp.mesh.position.x += sp.vx * realDt;
+      sp.mesh.position.y += sp.vy * realDt;
+      sp.mesh.position.z += sp.vz * realDt;
+      sp.mesh.scale.setScalar(Math.max(0.15, sp.life / sp.maxLife));
+    }
   };
 
   const getAABB = () => {
@@ -1168,6 +1333,11 @@ export function createSkater({
     mixer.stopAllAction();
     board.dispose();
     shadow.dispose();
+    for (const sp of sparkPool) scene.remove(sp.mesh);
+    sparkGeo.dispose();
+    sparkMatGold.dispose();
+    sparkMatWhite.dispose();
+    sparkMatOrange.dispose();
     const geos = new Set();
     const mats = new Set();
     const maps = new Set();
@@ -1202,6 +1372,11 @@ export function createSkater({
     setKickerPreload,
     launchFromKicker,
     startAirTrick,
+    startGrind,
+    setGrindBalance,
+    finishGrind,
+    ollieOffGrind,
+    bailFromGrind,
     triggerStumble,
     setVictoryMode,
     update,
@@ -1223,6 +1398,9 @@ export function createSkater({
       stumbling: stumbleTimer > 0,
       invulnerable: invulnTimer > 0,
       isKickerAir,
+      grinding,
+      grindCooldown,
+      grindRailId: activeRail?.id || null,
       boardOnGround: !introMode || introBoardDropped,
       currentAnim: currentAnimName,
       activeTrick: activeAirTrick?.id || null,

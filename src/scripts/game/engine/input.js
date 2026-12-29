@@ -282,9 +282,11 @@ export function createInputController(
     onUiShoulderNext,
     onKeyboardNav,
     isFocusInMenu,
+    isGrinding,
   } = {}
 ) {
   let mode = "ui"; // "gameplay" | "gesture" | "ui"
+  const heldKeys = { left: false, right: false };
   let activePointer = null;
   let lastInputSource =
     typeof window !== "undefined" &&
@@ -362,7 +364,9 @@ export function createInputController(
 
     if (absX >= MIN_SWIPE_PX && absX > absY * AXIS_DOMINANCE) {
       activePointer.fired = true;
-      fire(dx < 0 ? onLaneLeft : onLaneRight);
+      if (!isGrinding?.()) {
+        fire(dx < 0 ? onLaneLeft : onLaneRight);
+      }
     } else if (absY >= MIN_SWIPE_PX && absY > absX * AXIS_DOMINANCE) {
       activePointer.fired = true;
       fire(dy < 0 ? onHop : onDuck);
@@ -389,6 +393,9 @@ export function createInputController(
       code === "KeyW" ||
       code === "KeyS";
     const isUiNavKey = isDirKey || code === "Tab";
+
+    if (code === "ArrowLeft" || code === "KeyA") heldKeys.left = true;
+    if (code === "ArrowRight" || code === "KeyD") heldKeys.right = true;
 
     if (e.repeat && !(mode === "ui" && isDirKey)) return;
 
@@ -457,10 +464,10 @@ export function createInputController(
 
     if (code === "ArrowLeft" || code === "KeyA") {
       e.preventDefault();
-      fire(onLaneLeft);
+      if (!isGrinding?.()) fire(onLaneLeft);
     } else if (code === "ArrowRight" || code === "KeyD") {
       e.preventDefault();
-      fire(onLaneRight);
+      if (!isGrinding?.()) fire(onLaneRight);
     } else if (code === "ArrowUp" || code === "KeyW" || code === "Space") {
       e.preventDefault();
       fire(onHop);
@@ -468,6 +475,17 @@ export function createInputController(
       e.preventDefault();
       fire(onDuck);
     }
+  };
+
+  const onKeyUp = (e) => {
+    const code = e.code;
+    if (code === "ArrowLeft" || code === "KeyA") heldKeys.left = false;
+    if (code === "ArrowRight" || code === "KeyD") heldKeys.right = false;
+  };
+
+  const onWindowBlur = () => {
+    heldKeys.left = false;
+    heldKeys.right = false;
   };
 
   const notifyPadIfNew = (index, id) => {
@@ -577,8 +595,10 @@ export function createInputController(
     if ((mode === "gameplay" || mode === "gesture") && rising("start")) {
       fire(onPause);
     } else if (mode === "gameplay") {
-      if (rising("dLeft") || stickLeftEdge) fire(onLaneLeft);
-      if (rising("dRight") || stickRightEdge) fire(onLaneRight);
+      if (!isGrinding?.()) {
+        if (rising("dLeft") || stickLeftEdge) fire(onLaneLeft);
+        if (rising("dRight") || stickRightEdge) fire(onLaneRight);
+      }
       if (rising("a") || rising("dUp") || stickUpEdge) fire(onHop);
       if (rising("b") || rising("dDown") || stickDownEdge) fire(onDuck);
     } else if (mode === "ui") {
@@ -661,6 +681,8 @@ export function createInputController(
   window?.addEventListener?.("pointerup", endPointer);
   window?.addEventListener?.("pointercancel", endPointer);
   window?.addEventListener?.("keydown", onKeyDown);
+  window?.addEventListener?.("keyup", onKeyUp);
+  window?.addEventListener?.("blur", onWindowBlur);
   window?.addEventListener?.("gamepadconnected", onGpConnected);
   window?.addEventListener?.("gamepaddisconnected", onGpDisconnected);
 
@@ -676,6 +698,8 @@ export function createInputController(
     }
     if (mode !== "gameplay") {
       activePointer = null;
+      heldKeys.left = false;
+      heldKeys.right = false;
     }
     if (mode !== "ui") {
       uiHeldDir = null;
@@ -689,8 +713,23 @@ export function createInputController(
     window?.removeEventListener?.("pointerup", endPointer);
     window?.removeEventListener?.("pointercancel", endPointer);
     window?.removeEventListener?.("keydown", onKeyDown);
+    window?.removeEventListener?.("keyup", onKeyUp);
+    window?.removeEventListener?.("blur", onWindowBlur);
     window?.removeEventListener?.("gamepadconnected", onGpConnected);
     window?.removeEventListener?.("gamepaddisconnected", onGpDisconnected);
+  };
+
+  const getBalanceInput = () => {
+    let val = 0;
+    if (heldKeys.left) val -= 1;
+    if (heldKeys.right) val += 1;
+    if (lastGpSnapshot.connected) {
+      if (lastGpSnapshot.buttons?.dLeft) val -= 1;
+      if (lastGpSnapshot.buttons?.dRight) val += 1;
+      const lx = lastGpSnapshot.lx || 0;
+      if (Math.abs(lx) > 0.14) val += lx;
+    }
+    return Math.max(-1, Math.min(1, val));
   };
 
   return {
@@ -700,6 +739,7 @@ export function createInputController(
     setInputSource,
     pollGamepad,
     getGamepadSnapshot: () => lastGpSnapshot,
+    getBalanceInput,
     dispose,
   };
 }

@@ -293,6 +293,18 @@ export function createTrackStreamer({
     curbR.position.set(4.4, 0.12, 0);
     chunkGroup.add(curbL, curbR);
 
+    const specs =
+      index >= totalChunks
+        ? []
+        : levelDef?.getChunkSpecs
+          ? levelDef.getChunkSpecs(index, totalChunks)
+          : buildGrayboxChunkSpecs(index, totalChunks);
+    const obstacles = [];
+    const kickers = [];
+    const rails = [];
+    const walkers = [];
+    const ambientMovers = [];
+
     if (levelDef?.buildChunkScenery && index >= 0 && index <= totalChunks + POST_FINISH_CHUNKS) {
       levelDef.buildChunkScenery(index, chunkGroup, templateMap, worldUniforms, sharedMats, {
         startZ,
@@ -302,6 +314,12 @@ export function createTrackStreamer({
         isSloped,
         getGroundHeight,
         disposables,
+        addWalkers: (list) => {
+          if (Array.isArray(list)) walkers.push(...list);
+        },
+        addAmbientMovers: (list) => {
+          if (Array.isArray(list)) ambientMovers.push(...list);
+        },
       });
     } else if (index < totalChunks) {
       const posMod = (n, m) => ((n % m) + m) % m;
@@ -322,19 +340,13 @@ export function createTrackStreamer({
       }
     }
 
-    const specs =
-      index >= totalChunks
-        ? []
-        : levelDef?.getChunkSpecs
-          ? levelDef.getChunkSpecs(index, totalChunks)
-          : buildGrayboxChunkSpecs(index, totalChunks);
-    const obstacles = [];
-    const kickers = [];
-
     for (const spec of specs) {
-      const mesh = levelDef?.buildObstacleMesh
-        ? levelDef.buildObstacleMesh(spec, templateMap, obstacleFactory)
-        : obstacleFactory.buildMesh(spec.kind);
+      const mesh =
+        spec.kind === "rail"
+          ? obstacleFactory.buildRailMesh(spec.length || 20, spec.height || 0.74)
+          : levelDef?.buildObstacleMesh
+            ? levelDef.buildObstacleMesh(spec, templateMap, obstacleFactory, sharedMats)
+            : obstacleFactory.buildMesh(spec.kind, spec);
       const localY = getGroundHeight(spec.worldZ) - centerY;
       mesh.position.set(spec.x, localY, spec.localZ + CHUNK_LENGTH * 0.5);
       if (hasElevation) {
@@ -351,12 +363,22 @@ export function createTrackStreamer({
       spec.initialWorldZ = spec.worldZ;
       spec.moveSpeed = spec.moveSpeed || 0;
 
-      if (spec.kind === "kicker") kickers.push(spec);
-      else obstacles.push(spec);
+      if (spec.kind === "kicker") {
+        kickers.push(spec);
+      } else if (spec.kind === "rail") {
+        const railLen = spec.length || 20;
+        spec.length = railLen;
+        spec.height = spec.height || 0.74;
+        spec.startZ = spec.worldZ + railLen * 0.5;
+        spec.endZ = spec.worldZ - railLen * 0.5;
+        rails.push(spec);
+      } else {
+        obstacles.push(spec);
+      }
     }
 
     group.add(chunkGroup);
-    return { index, group: chunkGroup, obstacles, kickers, disposables };
+    return { index, group: chunkGroup, obstacles, kickers, rails, walkers, ambientMovers, disposables };
   };
 
   const disposeChunk = (chunk) => {
@@ -409,6 +431,22 @@ export function createTrackStreamer({
       }
     }
 
+    for (const chunk of activeChunks.values()) {
+      if (chunk.walkers.length > 0 && sharedMats?.peds) {
+        sharedMats.peds.updateWalkers(chunk.walkers, elapsed);
+      }
+      for (const m of chunk.ambientMovers) {
+        const span = m.maxZ - m.minZ;
+        if (span <= 0) continue;
+        const raw = (m.offset + m.dir * elapsed * m.speed) % span;
+        const wrapped = raw < 0 ? raw + span : raw;
+        m.mesh.position.z = m.minZ + wrapped;
+        if (m.sway) {
+          m.mesh.rotation.z = Math.sin(elapsed * 5.2 + m.offset) * 0.045;
+        }
+      }
+    }
+
     distantVista?.update?.(skaterZ, activeLength, elapsed);
   };
 
@@ -424,6 +462,14 @@ export function createTrackStreamer({
     const out = [];
     for (const chunk of activeChunks.values()) {
       for (const k of chunk.kickers) out.push(k);
+    }
+    return out;
+  };
+
+  const getActiveRails = () => {
+    const out = [];
+    for (const chunk of activeChunks.values()) {
+      for (const r of chunk.rails) out.push(r);
     }
     return out;
   };
@@ -467,6 +513,7 @@ export function createTrackStreamer({
     update,
     getActiveObstacles,
     getActiveKickers,
+    getActiveRails,
     reset,
     dispose,
   };

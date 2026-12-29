@@ -3,6 +3,7 @@ import { createAudioEngine } from "./engine/audio.js";
 import { createGameRenderer } from "./engine/renderer.js";
 import { createGameLoop } from "./engine/loop.js";
 import { createInputController } from "./engine/input.js";
+import { createGrindBalanceState, stepGrindBalance } from "./engine/grind-balance.js";
 import { createLoadingScreen } from "./ui/loading-screen.js";
 import { createMenuNavigator } from "./ui/menu-nav.js";
 import { createPS1UiCanvas } from "./ui/ui-canvas.js";
@@ -44,7 +45,7 @@ function saveSkinId(id) {
   }
 }
 
-export function initSkateGame() {
+export async function initSkateGame() {
   const appEl = document.getElementById("skate-app");
   const viewportEl = document.getElementById("skate-viewport");
   const uiLayerEl = document.getElementById("skate-ui-layer");
@@ -56,6 +57,12 @@ export function initSkateGame() {
   const countdownEl = document.getElementById("skate-countdown");
   const completeEl = document.getElementById("skate-complete-screen");
   const pauseDialog = document.getElementById("skate-pause-dialog");
+  const balanceMeterEl = document.getElementById("skate-balance-meter");
+  const balanceArrowEl = balanceMeterEl?.querySelector("[data-balance-arrow]") || null;
+  const balanceLabelEl = balanceMeterEl?.querySelector("[data-balance-label]") || null;
+  const balanceSliderEl = document.getElementById("skate-balance-slider");
+  const balanceTrackEl = balanceSliderEl?.querySelector("[data-balance-track]") || null;
+  const balanceThumbEl = balanceSliderEl?.querySelector("[data-balance-thumb]") || null;
 
   if (!appEl || !viewportEl) return null;
 
@@ -85,7 +92,7 @@ export function initSkateGame() {
   const loadingScreen = createLoadingScreen(loadingEl);
   let gameRenderer = null;
   try {
-    gameRenderer = createGameRenderer(viewportEl, {
+    gameRenderer = await createGameRenderer(viewportEl, {
       pixelHeight: 256,
       ps1Enabled: true,
     });
@@ -99,7 +106,7 @@ export function initSkateGame() {
   }
 
   const gestureOverlay = gestureCanvas ? createGestureOverlay(gestureCanvas) : null;
-  const uiCanvas = createPS1UiCanvas({
+  const uiCanvas = await createPS1UiCanvas({
     appEl,
     uiLayerEl,
     pixelHeight: 400,
@@ -130,6 +137,132 @@ export function initSkateGame() {
   let disposed = false;
   let keyboardAssist = false;
   let kickerCtx = null;
+  let grindCtx = null;
+  let sliderBalanceInput = 0;
+  let sliderPointerId = null;
+
+  const hideGrindUi = () => {
+    if (balanceMeterEl) {
+      balanceMeterEl.hidden = true;
+      balanceMeterEl.classList.remove("is-danger");
+    }
+    if (balanceSliderEl) {
+      balanceSliderEl.hidden = true;
+      balanceSliderEl.setAttribute("aria-valuenow", "0");
+    }
+    if (balanceThumbEl) balanceThumbEl.style.left = "50%";
+    sliderBalanceInput = 0;
+    sliderPointerId = null;
+    audio.updateGrind({ active: false, speed: 0 });
+    uiCanvas.markDirty();
+  };
+
+  const syncGrindUi = (balance, danger, grindPts) => {
+    if (balanceArrowEl) {
+      const deg = (balance * 48).toFixed(1);
+      balanceArrowEl.setAttribute("transform", `rotate(${deg} 110 156)`);
+    }
+    if (balanceMeterEl) {
+      balanceMeterEl.classList.toggle("is-danger", Boolean(danger));
+    }
+    if (balanceLabelEl) {
+      balanceLabelEl.textContent = `GRIND +${Math.floor(grindPts).toLocaleString("en-US")}`;
+    }
+    uiCanvas.markDirty();
+  };
+
+  const updateSliderFromPointer = (clientX) => {
+    if (!balanceTrackEl) return;
+    const rect = balanceTrackEl.getBoundingClientRect();
+    if (!rect.width) return;
+    const norm = Math.max(-1, Math.min(1, ((clientX - rect.left) / rect.width) * 2 - 1));
+    sliderBalanceInput = norm;
+    if (balanceThumbEl) {
+      balanceThumbEl.style.left = `${(50 + norm * 46).toFixed(1)}%`;
+    }
+    balanceSliderEl?.setAttribute("aria-valuenow", String(Math.round(norm * 100)));
+  };
+
+  const onSliderDown = (e) => {
+    sliderPointerId = e.pointerId;
+    balanceSliderEl?.setPointerCapture?.(e.pointerId);
+    updateSliderFromPointer(e.clientX);
+  };
+  const onSliderMove = (e) => {
+    if (sliderPointerId === null || e.pointerId !== sliderPointerId) return;
+    updateSliderFromPointer(e.clientX);
+  };
+  const onSliderUp = (e) => {
+    if (sliderPointerId === null || e.pointerId !== sliderPointerId) return;
+    sliderPointerId = null;
+    sliderBalanceInput = 0;
+    if (balanceThumbEl) balanceThumbEl.style.left = "50%";
+    balanceSliderEl?.setAttribute("aria-valuenow", "0");
+  };
+  balanceSliderEl?.addEventListener("pointerdown", onSliderDown);
+  balanceSliderEl?.addEventListener("pointermove", onSliderMove);
+  balanceSliderEl?.addEventListener("pointerup", onSliderUp);
+  balanceSliderEl?.addEventListener("pointercancel", onSliderUp);
+
+  const startRailGrind = (rail) => {
+    if (!skater || !track || !rail) return;
+    if (kickerCtx) cancelKickerSlowMo(true);
+    const groundY = track.getGroundHeight(skater.getState().z);
+    skater.startGrind(rail, groundY);
+    const balState = createGrindBalanceState();
+    grindCtx = {
+      rail,
+      balState,
+      points: 0,
+      labelTimer: 0,
+    };
+    if (balanceMeterEl) balanceMeterEl.hidden = false;
+    if (balanceSliderEl) {
+      const showSlider =
+        input.getInputSource() === "touch" ||
+        Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+      balanceSliderEl.hidden = !showSlider;
+    }
+    audio.play("grind-lock", { bus: "world", volume: 0.9 });
+    navigator.vibrate?.(18);
+    syncGrindUi(balState.balance, false, 0);
+  };
+
+  const endRailGrind = (reason) => {
+    if (!grindCtx) return;
+    const pts = Math.floor(grindCtx.points);
+    const balSide = Math.sign(grindCtx.balState.balance || 1);
+    grindCtx = null;
+    hideGrindUi();
+
+    if (reason === "bail") {
+      skater?.bailFromGrind(balSide);
+      combo = 1;
+      stumbles += 1;
+      audio.play("collide-stumble", { bus: "world", volume: 0.9 });
+      navigator.vibrate?.([30, 40, 24]);
+      showToast("BAILED!", 950);
+    } else if (reason === "complete") {
+      skater?.finishGrind();
+      const bonus = 300 * combo;
+      score += bonus;
+      tricksLanded += 1;
+      combo = Math.min(20, combo + 1);
+      maxCombo = Math.max(maxCombo, combo);
+      audio.play("trick-combo-chime", { bus: "ui", volume: 0.8 });
+      audio.play("skate-land", { bus: "world", volume: 0.72 });
+      showToast(`GRIND LANDED! +${pts + bonus}`, 1100);
+    } else if (reason === "ollie") {
+      skater?.ollieOffGrind();
+      const bonus = 150 * combo;
+      score += bonus;
+      tricksLanded += 1;
+      combo = Math.min(20, combo + 1);
+      maxCombo = Math.max(maxCombo, combo);
+      audio.play("skate-hop", { bus: "world", volume: 0.82 });
+      showToast(`GRIND +${pts + bonus}`, 850);
+    }
+  };
 
   // Relative offset chase + dramatic low-angle trick camera state
   const camState = {
@@ -197,6 +330,10 @@ export function initSkateGame() {
     if (pauseDialog) pauseDialog.hidden = next !== "paused";
     if (completeEl) completeEl.hidden = next !== "level-complete";
     if (countdownEl && next !== "level-intro") countdownEl.hidden = true;
+    if (next !== "running" && grindCtx) {
+      grindCtx = null;
+      hideGrindUi();
+    }
     uiCanvas.markDirty();
   };
 
@@ -647,8 +784,12 @@ export function initSkateGame() {
   const input = createInputController(appEl, {
     onLaneLeft: () => skater?.changeLane(-1),
     onLaneRight: () => skater?.changeLane(1),
-    onHop: () => skater?.hop(),
+    onHop: () => {
+      if (grindCtx) endRailGrind("ollie");
+      else skater?.hop();
+    },
     onDuck: () => skater?.duck(),
+    isGrinding: () => Boolean(grindCtx),
     onPause: () => {
       if (state === "paused") closePause();
       else openPause();
@@ -1182,6 +1323,8 @@ export function initSkateGame() {
 
   const startLevelRun = async (levelDef) => {
     cancelKickerSlowMo(true);
+    grindCtx = null;
+    hideGrindUi();
     if (loader.hasCached(levelDef.landmarksUrl)) {
       if (!track || activeLevel.id !== levelDef.id) {
         mountLevel(levelDef, loader.getCached(levelDef.landmarksUrl));
@@ -1214,6 +1357,8 @@ export function initSkateGame() {
 
   const goToStartScreen = () => {
     cancelKickerSlowMo(true);
+    grindCtx = null;
+    hideGrindUi();
     snapChaseCamera();
     disposeActiveLevel();
     skater?.reset({
@@ -1247,7 +1392,41 @@ export function initSkateGame() {
     const s = skater.getState();
     const sBox = skater.getAABB();
 
-    if (!kickerCtx) {
+    // Active rail lock-on (jump onto rail) or head-on rail hint (grounded bump)
+    if (!grindCtx && (s.grindCooldown ?? 0) <= 0) {
+      for (const rail of track.getActiveRails()) {
+        if (s.z > rail.startZ + 0.6 || s.z < rail.endZ + 1.5) continue;
+        const gY = track.getGroundHeight(s.z);
+        const railTop = gY + (rail.height || 0.74);
+        if (
+          !s.grounded &&
+          Math.abs(s.x - rail.x) <= 0.85 &&
+          s.y >= railTop - 0.35 &&
+          s.y <= railTop + 1.45 &&
+          s.vy <= 2.5
+        ) {
+          startRailGrind(rail);
+          return;
+        }
+        if (
+          s.grounded &&
+          Math.abs(s.x - rail.x) < 0.5 &&
+          Math.abs(s.z - rail.startZ) < 1.1 &&
+          !rail.bumped
+        ) {
+          if (skater.triggerStumble(false)) {
+            rail.bumped = true;
+            stumbles += 1;
+            combo = 1;
+            audio.play("collide-stumble", { bus: "world", volume: 0.78 });
+            showToast("JUMP TO GRIND!", 950);
+            return;
+          }
+        }
+      }
+    }
+
+    if (!kickerCtx && !grindCtx) {
       for (const kicker of track.getActiveKickers()) {
         if (kicker.triggered) continue;
         const lead = kicker.triggerLead || 7.5;
@@ -1363,6 +1542,24 @@ export function initSkateGame() {
         distance = Math.min(track.trackLength, Math.max(0, -s.z));
         score += s.speed * simDt * 1.4;
 
+        if (grindCtx) {
+          const steer = Math.max(-1, Math.min(1, input.getBalanceInput() + sliderBalanceInput));
+          const res = stepGrindBalance(grindCtx.balState, steer, simDt);
+          skater.setGrindBalance(res.balance);
+          const tickPts = 180 * simDt * combo;
+          grindCtx.points += tickPts;
+          score += tickPts;
+          audio.updateGrind({ active: true, speed: s.speed });
+          syncGrindUi(res.balance, res.danger, grindCtx.points);
+          if (res.bailed) {
+            endRailGrind("bail");
+          } else if (s.z <= grindCtx.rail.endZ) {
+            endRailGrind("complete");
+          }
+        } else {
+          audio.updateGrind({ active: false, speed: 0 });
+        }
+
         if (kickerCtx) {
           if (kickerCtx.stage === 1 || kickerCtx.stage === 2) {
             kickerCtx.remainingRealSec -= realDt;
@@ -1387,7 +1584,7 @@ export function initSkateGame() {
         handleCollisions();
         audio.updateRoll({
           active: true,
-          grounded: s.grounded,
+          grounded: s.grounded && !s.grinding,
           speed: s.speed,
           surface: activeLevel.id === "umea" ? "cobble" : "asphalt",
         });
@@ -1395,6 +1592,10 @@ export function initSkateGame() {
 
         if (distance >= track.trackLength) {
           cancelKickerSlowMo(true);
+          if (grindCtx) {
+            grindCtx = null;
+            hideGrindUi();
+          }
           setState("level-finish");
           input.setMode("ui");
           audio.updateRoll({ active: false, grounded: false, speed: 0 });
@@ -1594,6 +1795,8 @@ export function initSkateGame() {
         level: activeLevel.id,
         skin: activeSkinId,
         ps1Enabled: gameRenderer.isPS1Enabled(),
+        rendererBackend: gameRenderer.getBackend?.() || "webgl2",
+        uiCanvasBackend: uiCanvas.getStatus?.().backend || "dom",
         htmlInCanvas: uiCanvas.isSupported?.() ?? uiCanvas.supported,
         htmlInCanvasReason: uiCanvas.getStatus?.().reason || "",
         htmlInCanvasStatus: uiCanvas.getStatus?.() || null,
@@ -1714,6 +1917,12 @@ export function initSkateGame() {
     disposed = true;
     if (toastTimer) window.clearTimeout(toastTimer);
     cancelKickerSlowMo(true);
+    grindCtx = null;
+    hideGrindUi();
+    balanceSliderEl?.removeEventListener("pointerdown", onSliderDown);
+    balanceSliderEl?.removeEventListener("pointermove", onSliderMove);
+    balanceSliderEl?.removeEventListener("pointerup", onSliderUp);
+    balanceSliderEl?.removeEventListener("pointercancel", onSliderUp);
     window.removeEventListener("pointerdown", onFirstUserGesture);
     window.removeEventListener("pointerdown", onPointerDownFocus);
     window.removeEventListener("keydown", onFirstUserGesture);

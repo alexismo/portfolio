@@ -5,6 +5,89 @@ const FULLSCREEN_MVP = [
   0, 0, 0, 1,
 ];
 
+const WGSL_UI_SHADER = /* wgsl */ `
+struct Uniforms {
+  resolution: vec2f,
+  pixelHeight: f32,
+  ps1Enabled: f32,
+};
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var uSampler: sampler;
+@group(0) @binding(2) var uTex: texture_2d<f32>;
+
+struct VertexOut {
+  @builtin(position) pos: vec4f,
+  @location(0) uv: vec2f,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) idx: u32) -> VertexOut {
+  var positions = array<vec2f, 4>(
+    vec2f(-1.0, -1.0),
+    vec2f( 1.0, -1.0),
+    vec2f(-1.0,  1.0),
+    vec2f( 1.0,  1.0)
+  );
+  let p = positions[idx];
+  var out: VertexOut;
+  out.pos = vec4f(p, 0.0, 1.0);
+  out.uv = vec2f(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  return out;
+}
+
+fn bayer2(p: vec2f) -> f32 {
+  let x = floor(p.x) - floor(p.x * 0.5) * 2.0;
+  let y = floor(p.y) - floor(p.y * 0.5) * 2.0;
+  let v = x * 2.0 + y * 3.0;
+  return v - floor(v * 0.25) * 4.0;
+}
+
+fn bayer4x4(p: vec2f) -> f32 {
+  let p4 = vec2f(
+    p.x - floor(p.x * 0.25) * 4.0,
+    p.y - floor(p.y * 0.25) * 4.0
+  );
+  return (bayer2(p4 * 0.5) + 4.0 * bayer2(p4)) / 16.0;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4f {
+  if (u.ps1Enabled < 0.5) {
+    return textureSampleLevel(uTex, uSampler, in.uv, 0.0);
+  }
+
+  let aspect = u.resolution.x / max(u.resolution.y, 1.0);
+  let grid = vec2f(max(1.0, floor(u.pixelHeight * aspect + 0.5)), max(1.0, u.pixelHeight));
+  let pix = floor(in.uv * grid);
+  let snappedUv = (pix + 0.5) / grid;
+
+  let cellOffset = 0.25 / grid;
+  let texel = (
+    textureSampleLevel(uTex, uSampler, snappedUv + vec2f(-cellOffset.x, -cellOffset.y), 0.0) +
+    textureSampleLevel(uTex, uSampler, snappedUv + vec2f( cellOffset.x, -cellOffset.y), 0.0) +
+    textureSampleLevel(uTex, uSampler, snappedUv + vec2f(-cellOffset.x,  cellOffset.y), 0.0) +
+    textureSampleLevel(uTex, uSampler, snappedUv + vec2f( cellOffset.x,  cellOffset.y), 0.0)
+  ) * 0.25;
+
+  if (texel.a < 0.04) {
+    return vec4f(0.0);
+  }
+
+  var color = clamp(texel.rgb / max(texel.a, 0.04), vec3f(0.0), vec3f(1.0));
+  let dither = (bayer4x4(pix) - 0.5) / 31.0;
+  color = clamp(color + dither, vec3f(0.0), vec3f(1.0));
+  color = floor(color * 31.0 + 0.5) / 31.0;
+
+  let rowMod = pix.y - floor(pix.y * 0.5) * 2.0;
+  let scanline = select(0.95, 1.0, rowMod < 1.0);
+  color = color * scanline;
+
+  let outAlpha = clamp(smoothstep(0.04, 0.85, texel.a), 0.0, 1.0);
+  return vec4f(color * outAlpha, outAlpha);
+}
+`;
+
 const VERT_SRC = /* glsl */ `#version 300 es
   in vec2 aPos;
   out vec2 vUv;
@@ -68,17 +151,14 @@ const FRAG_SRC = /* glsl */ `#version 300 es
       return;
     }
 
-    // Un-premultiply for accurate RGB555 quantization + 4x4 Bayer ordered dithering
     vec3 color = clamp(texel.rgb / max(texel.a, 0.04), 0.0, 1.0);
     float dither = (bayer4x4(pix) - 0.5) / 31.0 * 1.0;
     color = clamp(color + dither, 0.0, 1.0);
     color = floor(color * 31.0 + 0.5) / 31.0;
 
-    // Subtle 5% PS1 CRT scanline shade across virtual rows
     float scanline = mod(pix.y, 2.0) < 1.0 ? 1.0 : 0.95;
     color *= scanline;
 
-    // Sharpen thin anti-aliased fringe slightly while keeping soft shadows translucent
     float outAlpha = clamp(smoothstep(0.04, 0.85, texel.a), 0.0, 1.0);
     outColor = vec4(color * outAlpha, outAlpha);
   }
@@ -123,10 +203,23 @@ function getElementImageSize(canvas, element, diag) {
   return null;
 }
 
+function getFallbackBackingSize(canvas, element) {
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const fbW = Math.max(
+    0,
+    Math.round((element.offsetWidth || canvas.clientWidth || 0) * dpr) || canvas.width || 0
+  );
+  const fbH = Math.max(
+    0,
+    Math.round((element.offsetHeight || canvas.clientHeight || 0) * dpr) || canvas.height || 0
+  );
+  return fbW > 0 && fbH > 0 ? { width: fbW, height: fbH } : null;
+}
+
 /**
  * Allocate mutable RGBA8 texture storage once on first upload or when size changes.
  */
-function allocateElementTexture(gl, texture, state, width, height) {
+function allocateElementTextureWebGL(gl, texture, state, width, height) {
   gl.bindTexture(gl.TEXTURE_2D, texture);
   if (state.width === width && state.height === height) return;
 
@@ -149,36 +242,37 @@ function allocateElementTexture(gl, texture, state, width, height) {
   state.height = height;
 }
 
-function uploadElementWebGL(
-  gl,
-  canvas,
-  texture,
-  element,
-  state,
-  diag,
-  allowFallbackSize = false
-) {
+function uploadElementWebGL(gl, canvas, texture, element, state, diag, allowFallbackSize = false) {
   let size = getElementImageSize(canvas, element, diag);
-  if (!size && allowFallbackSize) {
-    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    const fbW = Math.max(
-      0,
-      Math.round((element.offsetWidth || canvas.clientWidth || 0) * dpr) || canvas.width || 0
-    );
-    const fbH = Math.max(
-      0,
-      Math.round((element.offsetHeight || canvas.clientHeight || 0) * dpr) || canvas.height || 0
-    );
-    if (fbW > 0 && fbH > 0) {
-      size = { width: fbW, height: fbH };
-    }
-  }
+  if (!size && allowFallbackSize) size = getFallbackBackingSize(canvas, element);
   if (!size) return false;
   const { width, height } = size;
 
-  allocateElementTexture(gl, texture, state, width, height);
+  allocateElementTextureWebGL(gl, texture, state, width, height);
   gl.texElementSubImage2D(gl.TEXTURE_2D, 0, 0, 0, element, { width, height });
   return true;
+}
+
+/**
+ * Recreate immutable WebGPU texture only when dimensions change.
+ */
+function ensureElementTextureWebGPU(device, state, width, height) {
+  if (state.texture?.width === width && state.texture?.height === height) {
+    return state.texture;
+  }
+  state.texture?.destroy?.();
+  const usageFlags =
+    typeof GPUTextureUsage !== "undefined"
+      ? GPUTextureUsage.TEXTURE_BINDING |
+        GPUTextureUsage.COPY_DST |
+        GPUTextureUsage.RENDER_ATTACHMENT
+      : 0x04 | 0x02 | 0x10;
+  state.texture = device.createTexture({
+    size: { width, height },
+    format: "rgba8unorm",
+    usage: usageFlags,
+  });
+  return state.texture;
 }
 
 /**
@@ -223,7 +317,7 @@ function createNoopController(reason = "unsupported") {
     supported: false,
     canvas: null,
     isSupported: () => false,
-    getStatus: () => ({ supported: false, reason, uploadedCount: 0 }),
+    getStatus: () => ({ supported: false, backend: "dom", reason, uploadedCount: 0 }),
     requestPaint: () => {},
     markDirty: () => {},
     setPS1Enabled: () => {},
@@ -231,24 +325,7 @@ function createNoopController(reason = "unsupported") {
   };
 }
 
-/**
- * Mount `#skate-ui-layer` inside a WebGL2 HTML-in-Canvas overlay (when supported)
- * so menus, HUD, city cards, and text receive the exact PS1 pixelation, 4x4 Bayer
- * ordered dither, and RGB555 treatment while keeping full DOM interactivity and
- * accessibility. Automatically falls back to standard DOM overlays if unsupported
- * or if the first paint/upload fails or stalls.
- */
-export function createPS1UiCanvas({
-  appEl,
-  uiLayerEl,
-  pixelHeight = 400,
-  ps1Enabled = true,
-  watchdogMs = 3000,
-} = {}) {
-  if (!appEl || !uiLayerEl || !isHtmlInCanvasSupported()) {
-    return createNoopController("unsupported");
-  }
-
+function createCanvasShell(appEl, uiLayerEl) {
   const parent = uiLayerEl.parentNode;
   const nextSibling = uiLayerEl.nextSibling;
 
@@ -292,60 +369,22 @@ export function createPS1UiCanvas({
   parent?.insertBefore(canvas, nextSibling);
   appEl.dataset.htmlInCanvas = "true";
 
-  const gl = canvas.getContext("webgl2", {
-    alpha: true,
-    premultipliedAlpha: true,
-    antialias: false,
-  });
-  if (!gl || typeof gl.texElementSubImage2D !== "function") {
-    unwrapCanvasFromDom();
-    return createNoopController("no-webgl2-tex-element");
-  }
+  return { canvas, syncLayerCssSize, unwrapCanvasFromDom };
+}
 
-  const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
-  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
-  if (!vs || !fs) {
-    if (vs) gl.deleteShader(vs);
-    if (fs) gl.deleteShader(fs);
-    unwrapCanvasFromDom();
-    return createNoopController("shader-compile-failed");
-  }
-
-  const program = gl.createProgram();
-  gl.attachShader(program, vs);
-  gl.attachShader(program, fs);
-  gl.linkProgram(program);
-  gl.deleteShader(vs);
-  gl.deleteShader(fs);
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    console.error("UI shader link error:", gl.getProgramInfoLog(program));
-    gl.deleteProgram(program);
-    unwrapCanvasFromDom();
-    return createNoopController("shader-link-failed");
-  }
-
-  const quadBuffer = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-  gl.bufferData(
-    gl.ARRAY_BUFFER,
-    new Float32Array([
-      -0.5, -0.5,
-       0.5, -0.5,
-      -0.5,  0.5,
-       0.5,  0.5,
-    ]),
-    gl.STATIC_DRAW
-  );
-
-  const aPosLoc = gl.getAttribLocation(program, "aPos");
-  const uTexLoc = gl.getUniformLocation(program, "uTex");
-  const uResolutionLoc = gl.getUniformLocation(program, "uResolution");
-  const uPixelHeightLoc = gl.getUniformLocation(program, "uPixelHeight");
-  const uPs1EnabledLoc = gl.getUniformLocation(program, "uPs1Enabled");
-
-  const texture = gl.createTexture();
-  const textureState = { width: 0, height: 0 };
-
+function wireLifecycle({
+  appEl,
+  uiLayerEl,
+  canvas,
+  syncLayerCssSize,
+  unwrapCanvasFromDom,
+  backend,
+  watchdogMs,
+  onUpload,
+  onDraw,
+  onDisposeGpu,
+  onPs1Change,
+}) {
   let active = true;
   let statusReason = "active";
   const diag = {
@@ -354,7 +393,6 @@ export function createPS1UiCanvas({
     lastCaptureError: null,
     lastCaptureSize: null,
   };
-  let ps1Active = Boolean(ps1Enabled);
   let needsUpload = true;
   let disposed = false;
   let watchdogId = 0;
@@ -366,68 +404,6 @@ export function createPS1UiCanvas({
       window.clearTimeout(watchdogId);
     }
     watchdogId = 0;
-  };
-
-  const drawFrame = () => {
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
-
-    if (textureState.width <= 0 || textureState.height <= 0) return;
-
-    gl.useProgram(program);
-    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
-    gl.enableVertexAttribArray(aPosLoc);
-    gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
-
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, texture);
-    gl.uniform1i(uTexLoc, 0);
-    gl.uniform2f(uResolutionLoc, Math.max(1, canvas.width), Math.max(1, canvas.height));
-    gl.uniform1f(uPixelHeightLoc, pixelHeight);
-    gl.uniform1f(uPs1EnabledLoc, ps1Active ? 1.0 : 0.0);
-
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-  };
-
-  const onPaint = (event) => {
-    if (disposed) return;
-    diag.paintCount += 1;
-    const hasChanges =
-      event?.changedElements === undefined
-        ? true
-        : event.changedElements.length > 0;
-    if (needsUpload || hasChanges) {
-      try {
-        const uploaded = uploadElementWebGL(
-          gl,
-          canvas,
-          texture,
-          uiLayerEl,
-          textureState,
-          diag,
-          diag.paintCount >= 3
-        );
-        if (uploaded) {
-          needsUpload = false;
-          diag.uploadedCount += 1;
-          clearWatchdog();
-        }
-      } catch (err) {
-        fallbackToDom("upload-error", err);
-        return;
-      }
-    }
-
-    drawFrame();
-
-    try {
-      canvas.updateElementGeometry(uiLayerEl, {
-        canvasTransform: computeCanvasTransform(canvas, uiLayerEl, FULLSCREEN_MVP),
-      });
-    } catch {
-      // Ignore transient layout errors before first paint
-    }
   };
 
   const teardownToDom = (nextReason) => {
@@ -447,16 +423,14 @@ export function createPS1UiCanvas({
     } catch {
       // Ignore teardown errors
     }
-    gl.deleteTexture(texture);
-    gl.deleteBuffer(quadBuffer);
-    gl.deleteProgram(program);
-
+    onDisposeGpu?.();
     unwrapCanvasFromDom();
   };
 
   const fallbackToDom = (reason, err) => {
     if (disposed) return;
     const snapshot = {
+      backend,
       ...diag,
       canvasContent: canvas.content,
       hasOnpaint: "onpaint" in canvas,
@@ -466,6 +440,41 @@ export function createPS1UiCanvas({
     if (err) console.warn(`[ui-canvas] Falling back to DOM overlay (${reason}):`, snapshot, err);
     else console.warn(`[ui-canvas] Falling back to DOM overlay (${reason}):`, snapshot);
     teardownToDom(reason);
+  };
+
+  const onPaint = (event) => {
+    if (disposed) return;
+    diag.paintCount += 1;
+    const hasChanges =
+      event?.changedElements === undefined ? true : event.changedElements.length > 0;
+    if (needsUpload || hasChanges) {
+      try {
+        const uploaded = onUpload(diag, diag.paintCount >= 3);
+        if (uploaded) {
+          needsUpload = false;
+          diag.uploadedCount += 1;
+          clearWatchdog();
+        }
+      } catch (err) {
+        fallbackToDom("upload-error", err);
+        return;
+      }
+    }
+
+    try {
+      onDraw();
+    } catch (err) {
+      fallbackToDom("draw-error", err);
+      return;
+    }
+
+    try {
+      canvas.updateElementGeometry(uiLayerEl, {
+        canvasTransform: computeCanvasTransform(canvas, uiLayerEl, FULLSCREEN_MVP),
+      });
+    } catch {
+      // Ignore transient layout errors before first paint
+    }
   };
 
   if (useEventListener) {
@@ -500,8 +509,6 @@ export function createPS1UiCanvas({
     supportsDevicePixelContentBox ? { box: "device-pixel-content-box" } : {}
   );
 
-  // Fail-safe watchdog: if the browser advertises HTML-in-Canvas but never completes
-  // a single element upload while visible, revert cleanly to normal DOM rendering.
   if (
     watchdogMs > 0 &&
     typeof window !== "undefined" &&
@@ -516,37 +523,317 @@ export function createPS1UiCanvas({
 
   canvas.requestPaint();
 
-  const requestPaint = () => {
-    if (disposed) return;
-    canvas.requestPaint();
-  };
-
-  const markDirty = () => {
-    if (disposed) return;
-    needsUpload = true;
-    canvas.requestPaint();
-  };
-
-  const setPS1Enabled = (enabled) => {
-    if (disposed) return;
-    ps1Active = Boolean(enabled);
-    canvas.requestPaint();
-  };
-
-  const dispose = () => teardownToDom("disposed");
-
-  const controller = {
+  return {
     get supported() {
       return active;
     },
     canvas,
     isSupported: () => active,
-    getStatus: () => ({ supported: active, reason: statusReason, ...diag }),
-    requestPaint,
-    markDirty,
-    setPS1Enabled,
-    dispose,
+    getStatus: () => ({
+      supported: active,
+      backend: active ? backend : "dom",
+      reason: statusReason,
+      ...diag,
+    }),
+    requestPaint: () => {
+      if (!disposed) canvas.requestPaint();
+    },
+    markDirty: () => {
+      if (disposed) return;
+      needsUpload = true;
+      canvas.requestPaint();
+    },
+    setPS1Enabled: (enabled) => {
+      if (disposed) return;
+      onPs1Change(Boolean(enabled));
+      canvas.requestPaint();
+    },
+    dispose: () => teardownToDom("disposed"),
   };
+}
 
-  return controller;
+async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watchdogMs }) {
+  if (typeof navigator === "undefined" || !navigator.gpu) return null;
+
+  const shell = createCanvasShell(appEl, uiLayerEl);
+  let device = null;
+  let uniformBuffer = null;
+  const textureState = { texture: null };
+
+  try {
+    const context = shell.canvas.getContext("webgpu");
+    if (!context) {
+      shell.unwrapCanvasFromDom();
+      return null;
+    }
+
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) {
+      shell.unwrapCanvasFromDom();
+      return null;
+    }
+
+    device = await adapter.requestDevice();
+    if (!device?.queue || typeof device.queue.drawElementImageToTexture !== "function") {
+      device?.destroy?.();
+      shell.unwrapCanvasFromDom();
+      return null;
+    }
+
+    const format =
+      typeof navigator.gpu.getPreferredCanvasFormat === "function"
+        ? navigator.gpu.getPreferredCanvasFormat()
+        : "bgra8unorm";
+
+    context.configure({ device, format, alphaMode: "premultiplied" });
+
+    const shaderModule = device.createShaderModule({ code: WGSL_UI_SHADER });
+    const pipeline = device.createRenderPipeline({
+      layout: "auto",
+      vertex: { module: shaderModule, entryPoint: "vs_main" },
+      fragment: {
+        module: shaderModule,
+        entryPoint: "fs_main",
+        targets: [
+          {
+            format,
+            blend: {
+              color: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+              alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha", operation: "add" },
+            },
+          },
+        ],
+      },
+      primitive: { topology: "triangle-strip" },
+    });
+
+    const uniformData = new Float32Array(4);
+    const uniformUsage =
+      typeof GPUBufferUsage !== "undefined"
+        ? GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
+        : 0x40 | 0x08;
+    uniformBuffer = device.createBuffer({ size: 16, usage: uniformUsage });
+
+    const sampler = device.createSampler({
+      magFilter: "nearest",
+      minFilter: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    });
+
+    let bindGroup = null;
+    let ps1Active = Boolean(ps1Enabled);
+
+    const rebuildBindGroup = (tex) => {
+      bindGroup = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: { buffer: uniformBuffer } },
+          { binding: 1, resource: sampler },
+          { binding: 2, resource: tex.createView() },
+        ],
+      });
+    };
+
+    return wireLifecycle({
+      appEl,
+      uiLayerEl,
+      canvas: shell.canvas,
+      syncLayerCssSize: shell.syncLayerCssSize,
+      unwrapCanvasFromDom: shell.unwrapCanvasFromDom,
+      backend: "webgpu",
+      watchdogMs,
+      onUpload: (diag, allowFallbackSize) => {
+        let size = getElementImageSize(shell.canvas, uiLayerEl, diag);
+        if (!size && allowFallbackSize) size = getFallbackBackingSize(shell.canvas, uiLayerEl);
+        if (!size) return false;
+        const prevTex = textureState.texture;
+        const tex = ensureElementTextureWebGPU(device, textureState, size.width, size.height);
+        if (tex !== prevTex || !bindGroup) rebuildBindGroup(tex);
+        device.queue.drawElementImageToTexture(
+          { source: uiLayerEl },
+          { texture: tex, size: { width: size.width, height: size.height } }
+        );
+        return true;
+      },
+      onDraw: () => {
+        if (!bindGroup || !textureState.texture) return;
+        uniformData[0] = Math.max(1, shell.canvas.width);
+        uniformData[1] = Math.max(1, shell.canvas.height);
+        uniformData[2] = pixelHeight;
+        uniformData[3] = ps1Active ? 1.0 : 0.0;
+        device.queue.writeBuffer(uniformBuffer, 0, uniformData);
+
+        const encoder = device.createCommandEncoder();
+        const view = context.getCurrentTexture().createView();
+        const passEncoder = encoder.beginRenderPass({
+          colorAttachments: [
+            {
+              view,
+              clearValue: { r: 0, g: 0, b: 0, a: 0 },
+              loadOp: "clear",
+              storeOp: "store",
+            },
+          ],
+        });
+        passEncoder.setPipeline(pipeline);
+        passEncoder.setBindGroup(0, bindGroup);
+        passEncoder.draw(4);
+        passEncoder.end();
+        device.queue.submit([encoder.finish()]);
+      },
+      onDisposeGpu: () => {
+        textureState.texture?.destroy?.();
+        textureState.texture = null;
+        uniformBuffer?.destroy?.();
+        device?.destroy?.();
+      },
+      onPs1Change: (enabled) => {
+        ps1Active = enabled;
+      },
+    });
+  } catch (err) {
+    console.warn("[ui-canvas] WebGPU HTML-in-Canvas init failed; trying WebGL2:", err);
+    textureState.texture?.destroy?.();
+    uniformBuffer?.destroy?.();
+    device?.destroy?.();
+    shell.unwrapCanvasFromDom();
+    return null;
+  }
+}
+
+function tryInitWebGL2UiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watchdogMs }) {
+  const shell = createCanvasShell(appEl, uiLayerEl);
+  const gl = shell.canvas.getContext("webgl2", {
+    alpha: true,
+    premultipliedAlpha: true,
+    antialias: false,
+  });
+  if (!gl || typeof gl.texElementSubImage2D !== "function") {
+    shell.unwrapCanvasFromDom();
+    return createNoopController("no-webgl2-tex-element");
+  }
+
+  const vs = compileShader(gl, gl.VERTEX_SHADER, VERT_SRC);
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAG_SRC);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    shell.unwrapCanvasFromDom();
+    return createNoopController("shader-compile-failed");
+  }
+
+  const program = gl.createProgram();
+  gl.attachShader(program, vs);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error("UI shader link error:", gl.getProgramInfoLog(program));
+    gl.deleteProgram(program);
+    shell.unwrapCanvasFromDom();
+    return createNoopController("shader-link-failed");
+  }
+
+  const quadBuffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+  gl.bufferData(
+    gl.ARRAY_BUFFER,
+    new Float32Array([-0.5, -0.5, 0.5, -0.5, -0.5, 0.5, 0.5, 0.5]),
+    gl.STATIC_DRAW
+  );
+
+  const aPosLoc = gl.getAttribLocation(program, "aPos");
+  const uTexLoc = gl.getUniformLocation(program, "uTex");
+  const uResolutionLoc = gl.getUniformLocation(program, "uResolution");
+  const uPixelHeightLoc = gl.getUniformLocation(program, "uPixelHeight");
+  const uPs1EnabledLoc = gl.getUniformLocation(program, "uPs1Enabled");
+
+  const texture = gl.createTexture();
+  const textureState = { width: 0, height: 0 };
+  let ps1Active = Boolean(ps1Enabled);
+
+  return wireLifecycle({
+    appEl,
+    uiLayerEl,
+    canvas: shell.canvas,
+    syncLayerCssSize: shell.syncLayerCssSize,
+    unwrapCanvasFromDom: shell.unwrapCanvasFromDom,
+    backend: "webgl2",
+    watchdogMs,
+    onUpload: (diag, allowFallbackSize) =>
+      uploadElementWebGL(
+        gl,
+        shell.canvas,
+        texture,
+        uiLayerEl,
+        textureState,
+        diag,
+        allowFallbackSize
+      ),
+    onDraw: () => {
+      gl.viewport(0, 0, shell.canvas.width, shell.canvas.height);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      if (textureState.width <= 0 || textureState.height <= 0) return;
+
+      gl.useProgram(program);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadBuffer);
+      gl.enableVertexAttribArray(aPosLoc);
+      gl.vertexAttribPointer(aPosLoc, 2, gl.FLOAT, false, 0, 0);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.uniform1i(uTexLoc, 0);
+      gl.uniform2f(uResolutionLoc, Math.max(1, shell.canvas.width), Math.max(1, shell.canvas.height));
+      gl.uniform1f(uPixelHeightLoc, pixelHeight);
+      gl.uniform1f(uPs1EnabledLoc, ps1Active ? 1.0 : 0.0);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    onDisposeGpu: () => {
+      gl.deleteTexture(texture);
+      gl.deleteBuffer(quadBuffer);
+      gl.deleteProgram(program);
+    },
+    onPs1Change: (enabled) => {
+      ps1Active = enabled;
+    },
+  });
+}
+
+/**
+ * Mount `#skate-ui-layer` inside a WebGPU-first HTML-in-Canvas overlay (falling
+ * back automatically to WebGL2 HTML-in-Canvas, then standard DOM overlays) so
+ * every UI screen receives the PS1 pixelation, 4x4 Bayer ordered dither, RGB555
+ * quantization, and subtle CRT scanlines with full DOM interactivity & a11y.
+ */
+export async function createPS1UiCanvas({
+  appEl,
+  uiLayerEl,
+  pixelHeight = 400,
+  ps1Enabled = true,
+  watchdogMs = 3000,
+} = {}) {
+  if (!appEl || !uiLayerEl || !isHtmlInCanvasSupported()) {
+    return createNoopController("unsupported");
+  }
+
+  const gpuCtrl = await tryInitWebGPUUiCanvas({
+    appEl,
+    uiLayerEl,
+    pixelHeight,
+    ps1Enabled,
+    watchdogMs,
+  });
+  if (gpuCtrl) return gpuCtrl;
+
+  return tryInitWebGL2UiCanvas({
+    appEl,
+    uiLayerEl,
+    pixelHeight,
+    ps1Enabled,
+    watchdogMs,
+  });
 }

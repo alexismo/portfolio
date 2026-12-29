@@ -118,6 +118,11 @@ export function createAudioEngine() {
   let ambSource = null;
   let ambGain = null;
   let activeAmbCity = null;
+
+  let grindNoiseSrc = null;
+  let grindRingOsc = null;
+  let grindGain = null;
+  let grindFilter = null;
   let ambRequestId = 0;
 
   const ensureContext = () => {
@@ -405,6 +410,11 @@ export function createAudioEngine() {
         playTone(dest, { freq: 150, endFreq: 62, type: "triangle", gain: 0.28 * v, start: t0, dur: 0.18 });
         playNoise(dest, { freq: 360, endFreq: 190, q: 1.2, gain: 0.18 * v, start: t0 + 0.02, dur: 0.16 });
         break;
+      case "grind-lock":
+        playTone(dest, { freq: 880, endFreq: 420, type: "square", gain: 0.13 * v, start: t0, dur: 0.06 });
+        playTone(dest, { freq: 1480, endFreq: 1020, type: "triangle", gain: 0.12 * v, start: t0, dur: 0.09 });
+        playNoise(dest, { freq: 2400, endFreq: 1200, q: 4.5, gain: 0.18 * v, start: t0, dur: 0.07 });
+        break;
       case "shanghai-tram-bell":
         [0, 0.18].forEach((off) => {
           playTone(dest, { freq: 1320, type: "sine", gain: 0.16 * v, start: t0 + off, dur: 0.28 });
@@ -607,12 +617,62 @@ export function createAudioEngine() {
     }
   };
 
+  const ensureGrindNodes = () => {
+    if (!ctx || grindGain) return;
+    if (!noiseBuffer) {
+      const len = ctx.sampleRate;
+      const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i += 1) data[i] = Math.random() * 2 - 1;
+      noiseBuffer = buf;
+    }
+    grindGain = ctx.createGain();
+    grindGain.gain.value = 0;
+    grindGain.connect(worldBus);
+
+    grindFilter = ctx.createBiquadFilter();
+    grindFilter.type = "bandpass";
+    grindFilter.frequency.value = 2100;
+    grindFilter.Q.value = 4.2;
+    grindFilter.connect(grindGain);
+
+    grindNoiseSrc = ctx.createBufferSource();
+    grindNoiseSrc.buffer = noiseBuffer;
+    grindNoiseSrc.loop = true;
+    grindNoiseSrc.connect(grindFilter);
+    grindNoiseSrc.start();
+
+    const ringGain = ctx.createGain();
+    ringGain.gain.value = 0.08;
+    ringGain.connect(grindGain);
+    grindRingOsc = ctx.createOscillator();
+    grindRingOsc.type = "triangle";
+    grindRingOsc.frequency.value = 610;
+    grindRingOsc.connect(ringGain);
+    grindRingOsc.start();
+  };
+
+  const updateGrind = ({ active, speed = 15 }) => {
+    if (disposed || !ctx || ctx.state !== "running") return;
+    if (active && !grindGain) ensureGrindNodes();
+    if (!grindGain) return;
+    const now = ctx.currentTime;
+    const target = active && !paused && !muted ? 0.24 : 0;
+    grindGain.gain.setTargetAtTime(target, now, active ? 0.03 : 0.04);
+    if (active && grindFilter && grindRingOsc) {
+      const t = Math.max(0, Math.min(1, (speed - 12) / 12));
+      grindFilter.frequency.setTargetAtTime(1700 + t * 1100, now, 0.06);
+      grindRingOsc.frequency.setTargetAtTime(520 + t * 240, now, 0.06);
+    }
+  };
+
   const setPaused = (nextPaused) => {
     paused = Boolean(nextPaused);
     if (!ctx) return;
     const now = ctx.currentTime;
     if (paused) {
       rollGain?.gain.setTargetAtTime(0, now, 0.04);
+      grindGain?.gain.setTargetAtTime(0, now, 0.03);
       slowMoGain?.gain.setTargetAtTime(0.03, now, 0.06);
       ambGain?.gain.setTargetAtTime(0.04, now, 0.08);
     } else {
@@ -635,9 +695,15 @@ export function createAudioEngine() {
     stopNodeSafe(rollSource);
     stopNodeSafe(slowMoSource);
     stopNodeSafe(ambSource);
+    stopNodeSafe(grindNoiseSrc);
+    stopNodeSafe(grindRingOsc);
     rollSource = null;
     slowMoSource = null;
     ambSource = null;
+    grindNoiseSrc = null;
+    grindRingOsc = null;
+    grindGain = null;
+    grindFilter = null;
     if (ctx) {
       ctx.close().catch(() => {});
       ctx = null;
@@ -653,6 +719,7 @@ export function createAudioEngine() {
     playPickup,
     playTrickExecution,
     updateRoll,
+    updateGrind,
     setSlowMo,
     setCityAmbience,
     setPaused,

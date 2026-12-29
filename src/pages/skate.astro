@@ -45,6 +45,69 @@ const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: 
         <div id="skate-hud" class="skate-hud" hidden></div>
         <div id="skate-toast" class="skate-toast" aria-live="polite" hidden></div>
 
+        <div id="skate-balance-meter" class="skate-balance-meter" aria-hidden="true" hidden>
+          <svg class="skate-balance-svg" viewBox="0 0 220 120" focusable="false">
+            <path
+              d="M 28 84 A 104 104 0 0 1 192 84"
+              fill="none"
+              stroke="#05070b"
+              stroke-width="16"
+              stroke-linecap="round"
+            />
+            <path
+              class="skate-balance-arc"
+              d="M 28 84 A 104 104 0 0 1 192 84"
+              fill="none"
+              stroke="#536980"
+              stroke-width="10"
+              stroke-linecap="round"
+            />
+            <path
+              d="M 28 84 A 104 104 0 0 1 192 84"
+              fill="none"
+              stroke="#a6bdd4"
+              stroke-width="3"
+              stroke-linecap="round"
+              transform="translate(0 -1.5)"
+            />
+            <circle cx="28" cy="84" r="12" fill="#05070b" />
+            <circle cx="28" cy="84" r="8" fill="#536980" stroke="#a6bdd4" stroke-width="2" />
+            <circle class="skate-balance-end skate-balance-end--l" cx="28" cy="84" r="4.5" fill="#ffd43b" />
+            <circle cx="192" cy="84" r="12" fill="#05070b" />
+            <circle cx="192" cy="84" r="8" fill="#536980" stroke="#a6bdd4" stroke-width="2" />
+            <circle class="skate-balance-end skate-balance-end--r" cx="192" cy="84" r="4.5" fill="#ffd43b" />
+            <g class="skate-balance-arrow" data-balance-arrow transform="rotate(0 110 156)">
+              <path
+                d="M 110 42 L 96 14 L 110 21 L 124 14 Z"
+                fill="#ff9e2c"
+                stroke="#05070b"
+                stroke-width="4"
+                stroke-linejoin="round"
+              />
+              <path d="M 110 36 L 101 19 L 110 24 Z" fill="#ffd43b" opacity="0.85" />
+            </g>
+          </svg>
+          <div class="skate-balance-label" data-balance-label>GRIND +0</div>
+        </div>
+
+        <div
+          id="skate-balance-slider"
+          class="skate-balance-slider"
+          role="slider"
+          aria-label="Rail balance steering"
+          aria-valuemin="-100"
+          aria-valuemax="100"
+          aria-valuenow="0"
+          hidden
+        >
+          <span class="skate-balance-slider-cue" aria-hidden="true">◄</span>
+          <div class="skate-balance-slider-track" data-balance-track>
+            <span class="skate-balance-slider-center" aria-hidden="true"></span>
+            <span class="skate-balance-slider-thumb" data-balance-thumb></span>
+          </div>
+          <span class="skate-balance-slider-cue" aria-hidden="true">►</span>
+        </div>
+
         <div id="skate-start-screen" class="skate-overlay skate-start-screen" hidden></div>
         <div id="skate-loading-screen" class="skate-overlay skate-loading-screen" role="status" aria-live="polite"></div>
         <div id="skate-countdown" class="skate-countdown" aria-live="assertive" hidden></div>

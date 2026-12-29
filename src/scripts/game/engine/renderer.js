@@ -17,7 +17,7 @@ const DEFAULT_ENV = {
   rimDir: [-20, 18, -18],
 };
 
-function createSkyDome(topHex, horizonHex) {
+function createSkyDome(topHex, horizonHex, MaterialCtor = THREE.MeshBasicMaterial) {
   const geo = new THREE.SphereGeometry(240, 24, 14);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
@@ -35,7 +35,7 @@ function createSkyDome(topHex, horizonHex) {
   }
 
   geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.MeshBasicMaterial({
+  const mat = new MaterialCtor({
     vertexColors: true,
     side: THREE.BackSide,
     depthWrite: false,
@@ -64,12 +64,16 @@ function updateSkyDomeColors(mesh, topHex, horizonHex) {
   colorAttr.needsUpdate = true;
 }
 
+function canAttemptWebGPU() {
+  return typeof navigator !== "undefined" && Boolean(navigator.gpu);
+}
+
 /**
- * Low-resolution PS1 game renderer with separate vertex-snap uniforms for
- * world chunks vs the hero skater, sky dome, distance fog, and opaque Bayer
- * dither + RGB555 post-processing.
+ * Low-resolution PS1 game renderer running WebGPU (via Three.js `WebGPURenderer`
+ * + TSL node materials/post-processing) when available, with automatic clean
+ * fallback to `THREE.WebGLRenderer` + GLSL shaders.
  */
-export function createGameRenderer(container, options = {}) {
+export async function createGameRenderer(container, options = {}) {
   const {
     pixelHeight = 256,
     worldSnapHeight = 180,
@@ -83,86 +87,189 @@ export function createGameRenderer(container, options = {}) {
   } = options;
 
   let ps1Active = Boolean(ps1Enabled);
+  let renderer = null;
+  let backend = "webgl2";
+  let worldUniforms = null;
+  let heroUniforms = null;
+  let webgpuPost = null;
+  let getPS1TextureNode = null;
+  let skyMatCtor = THREE.MeshBasicMaterial;
+  let scene = null;
+  let camera = null;
+  let hemi = null;
+  let sun = null;
+  let rim = null;
 
-  const renderer = new THREE.WebGLRenderer({
-    antialias: false,
-    alpha: false,
-    powerPreference: "high-performance",
-  });
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  renderer.setClearColor(DEFAULT_ENV.fogColor, 1);
+  // Try WebGPU first
+  if (canAttemptWebGPU()) {
+    try {
+      const [webgpuMod, ps1GpuMod] = await Promise.all([
+        import("three/webgpu"),
+        import("../../ps1/ps1-webgpu.js"),
+      ]);
+      const gpuRenderer = new webgpuMod.WebGPURenderer({
+        antialias: false,
+        alpha: false,
+        powerPreference: "high-performance",
+      });
+      gpuRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      gpuRenderer.toneMapping = THREE.NoToneMapping;
+      gpuRenderer.setClearColor(DEFAULT_ENV.fogColor, 1);
+      await gpuRenderer.init();
+
+      // Use Scene/Camera/Lights from `three/webgpu` so WeakMap light class identity matches WebGPUNodeLibrary
+      scene = new webgpuMod.Scene();
+      scene.background = new webgpuMod.Color(DEFAULT_ENV.fogColor);
+      scene.fog = new webgpuMod.Fog(
+        DEFAULT_ENV.fogColor,
+        DEFAULT_ENV.fogNear,
+        DEFAULT_ENV.fogFar
+      );
+      camera = new webgpuMod.PerspectiveCamera(52, 1, 0.5, 280);
+      camera.position.set(0, 3.0, 6.4);
+
+      hemi = new webgpuMod.HemisphereLight(
+        DEFAULT_ENV.hemiSky,
+        DEFAULT_ENV.hemiGround,
+        0.92
+      );
+      scene.add(hemi);
+
+      sun = new webgpuMod.DirectionalLight(DEFAULT_ENV.sunColor, 2.25);
+      sun.position.set(...DEFAULT_ENV.sunDir);
+      scene.add(sun);
+
+      rim = new webgpuMod.DirectionalLight(DEFAULT_ENV.rimColor, 1.35);
+      rim.position.set(...DEFAULT_ENV.rimDir);
+      scene.add(rim);
+
+      renderer = gpuRenderer;
+      backend = gpuRenderer.backend?.isWebGPUBackend ? "webgpu" : "webgl2";
+      skyMatCtor = webgpuMod.MeshBasicNodeMaterial || THREE.MeshBasicMaterial;
+
+      worldUniforms = ps1GpuMod.createPS1WebGPUUniforms({
+        snapHeight: worldSnapHeight,
+        aspect: 1.5,
+        affineStrength: worldAffineStrength,
+        enabled: ps1Active,
+      });
+      heroUniforms = ps1GpuMod.createPS1WebGPUUniforms({
+        snapHeight: heroSnapHeight,
+        aspect: 1.5,
+        affineStrength: heroAffineStrength,
+        enabled: ps1Active,
+      });
+      webgpuPost = ps1GpuMod.createPS1WebGPUPost(renderer, scene, camera, {
+        width: 384,
+        height: pixelHeight,
+        ditherEnabled: ps1Active,
+        ditherStrength,
+        colorSteps,
+        exposure,
+      });
+      getPS1TextureNode = ps1GpuMod.getPS1TextureNode;
+    } catch (err) {
+      console.warn("[renderer] WebGPU init failed; falling back to WebGL2:", err);
+      renderer = null;
+      webgpuPost = null;
+      getPS1TextureNode = null;
+      scene = null;
+      camera = null;
+      hemi = null;
+      sun = null;
+      rim = null;
+    }
+  }
+
+  let rt = null;
+  let postScene = null;
+  let postCam = null;
+  let postMat = null;
+  let postQuad = null;
+
+  if (!renderer) {
+    backend = "webgl2";
+    skyMatCtor = THREE.MeshBasicMaterial;
+
+    scene = new THREE.Scene();
+    scene.background = new THREE.Color(DEFAULT_ENV.fogColor);
+    scene.fog = new THREE.Fog(
+      DEFAULT_ENV.fogColor,
+      DEFAULT_ENV.fogNear,
+      DEFAULT_ENV.fogFar
+    );
+    camera = new THREE.PerspectiveCamera(52, 1, 0.5, 280);
+    camera.position.set(0, 3.0, 6.4);
+
+    hemi = new THREE.HemisphereLight(
+      DEFAULT_ENV.hemiSky,
+      DEFAULT_ENV.hemiGround,
+      0.92
+    );
+    scene.add(hemi);
+
+    sun = new THREE.DirectionalLight(DEFAULT_ENV.sunColor, 2.25);
+    sun.position.set(...DEFAULT_ENV.sunDir);
+    scene.add(sun);
+
+    rim = new THREE.DirectionalLight(DEFAULT_ENV.rimColor, 1.35);
+    rim.position.set(...DEFAULT_ENV.rimDir);
+    scene.add(rim);
+
+    renderer = new THREE.WebGLRenderer({
+      antialias: false,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setClearColor(DEFAULT_ENV.fogColor, 1);
+
+    worldUniforms = createPS1Uniforms({
+      snapHeight: worldSnapHeight,
+      aspect: 1.5,
+      affineStrength: worldAffineStrength,
+      enabled: ps1Active,
+    });
+    heroUniforms = createPS1Uniforms({
+      snapHeight: heroSnapHeight,
+      aspect: 1.5,
+      affineStrength: heroAffineStrength,
+      enabled: ps1Active,
+    });
+
+    rt = new THREE.WebGLRenderTarget(384, pixelHeight, {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      format: THREE.RGBAFormat,
+      type: THREE.UnsignedByteType,
+      depthBuffer: true,
+      stencilBuffer: false,
+    });
+
+    postScene = new THREE.Scene();
+    postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    postMat = createPS1PostMaterial({
+      texture: rt.texture,
+      width: 384,
+      height: pixelHeight,
+      ditherEnabled: ps1Active,
+      ditherStrength,
+      colorSteps,
+      exposure,
+      opaque: true,
+    });
+    postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat);
+    postScene.add(postQuad);
+  }
+
   renderer.domElement.style.display = "block";
   renderer.domElement.style.width = "100%";
   renderer.domElement.style.height = "100%";
   renderer.domElement.style.imageRendering = ps1Active ? "pixelated" : "auto";
   container.appendChild(renderer.domElement);
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(DEFAULT_ENV.fogColor);
-  scene.fog = new THREE.Fog(
-    DEFAULT_ENV.fogColor,
-    DEFAULT_ENV.fogNear,
-    DEFAULT_ENV.fogFar
-  );
-
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.5, 280);
-  camera.position.set(0, 3.0, 6.4);
-
-  const skyDome = createSkyDome(DEFAULT_ENV.skyTop, DEFAULT_ENV.skyHorizon);
+  const skyDome = createSkyDome(DEFAULT_ENV.skyTop, DEFAULT_ENV.skyHorizon, skyMatCtor);
   scene.add(skyDome);
-
-  // 3-light PS1 rig
-  const hemi = new THREE.HemisphereLight(
-    DEFAULT_ENV.hemiSky,
-    DEFAULT_ENV.hemiGround,
-    0.92
-  );
-  scene.add(hemi);
-
-  const sun = new THREE.DirectionalLight(DEFAULT_ENV.sunColor, 2.25);
-  sun.position.set(...DEFAULT_ENV.sunDir);
-  scene.add(sun);
-
-  const rim = new THREE.DirectionalLight(DEFAULT_ENV.rimColor, 1.35);
-  rim.position.set(...DEFAULT_ENV.rimDir);
-  scene.add(rim);
-
-  const worldUniforms = createPS1Uniforms({
-    snapHeight: worldSnapHeight,
-    aspect: 1.5,
-    affineStrength: worldAffineStrength,
-    enabled: ps1Active,
-  });
-  const heroUniforms = createPS1Uniforms({
-    snapHeight: heroSnapHeight,
-    aspect: 1.5,
-    affineStrength: heroAffineStrength,
-    enabled: ps1Active,
-  });
-
-  const rt = new THREE.WebGLRenderTarget(384, pixelHeight, {
-    minFilter: THREE.NearestFilter,
-    magFilter: THREE.NearestFilter,
-    format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
-    depthBuffer: true,
-    stencilBuffer: false,
-  });
-
-  const postScene = new THREE.Scene();
-  const postCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
-  const postMat = createPS1PostMaterial({
-    texture: rt.texture,
-    width: 384,
-    height: pixelHeight,
-    ditherEnabled: ps1Active,
-    ditherStrength,
-    colorSteps,
-    exposure,
-    opaque: true,
-  });
-  const postQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), postMat);
-  postScene.add(postQuad);
 
   const resize = () => {
     const width = Math.max(1, container.clientWidth);
@@ -175,12 +282,13 @@ export function createGameRenderer(container, options = {}) {
     if (ps1Active) {
       const rtH = pixelHeight;
       const rtW = Math.max(1, Math.round(rtH * aspect));
-      if (rt.width !== rtW || rt.height !== rtH) {
+      if (rt && (rt.width !== rtW || rt.height !== rtH)) {
         rt.setSize(rtW, rtH);
       }
       renderer.setPixelRatio(1);
       renderer.setSize(rtW, rtH, false);
-      postMat.uniforms.uResolution.value.set(rtW, rtH);
+      if (postMat) postMat.uniforms.uResolution.value.set(rtW, rtH);
+      if (webgpuPost) webgpuPost.uniforms.uResolution.value.set(rtW, rtH);
       worldUniforms.uSnapGrid.value.set(
         Math.round(worldSnapHeight * aspect),
         worldSnapHeight
@@ -196,6 +304,7 @@ export function createGameRenderer(container, options = {}) {
       renderer.setSize(width, height, false);
       const fullW = Math.round(width * dpr);
       const fullH = Math.round(height * dpr);
+      if (webgpuPost) webgpuPost.uniforms.uResolution.value.set(fullW, fullH);
       worldUniforms.uSnapGrid.value.set(fullW, fullH);
       heroUniforms.uSnapGrid.value.set(fullW, fullH);
       renderer.domElement.style.imageRendering = "auto";
@@ -211,11 +320,17 @@ export function createGameRenderer(container, options = {}) {
     if (next.skyId) {
       const tex = createPaintedSkyTexture(next.skyId);
       skyDome.material.map = tex;
+      if (skyDome.material.isNodeMaterial && getPS1TextureNode) {
+        skyDome.material.colorNode = getPS1TextureNode(tex);
+      }
       skyDome.material.vertexColors = false;
       skyDome.material.color.setHex(0xffffff);
       skyDome.material.needsUpdate = true;
     } else {
       skyDome.material.map = null;
+      if (skyDome.material.isNodeMaterial) {
+        skyDome.material.colorNode = null;
+      }
       skyDome.material.vertexColors = true;
       updateSkyDomeColors(skyDome, next.skyTop, next.skyHorizon);
       skyDome.material.needsUpdate = true;
@@ -239,12 +354,22 @@ export function createGameRenderer(container, options = {}) {
     worldUniforms.uAffineStrength.value = ps1Active ? worldAffineStrength : 0.0;
     heroUniforms.uSnapEnabled.value = ps1Active ? 1.0 : 0.0;
     heroUniforms.uAffineStrength.value = ps1Active ? heroAffineStrength : 0.0;
-    postMat.uniforms.uDitherEnabled.value = ps1Active ? 1.0 : 0.0;
+    if (postMat) postMat.uniforms.uDitherEnabled.value = ps1Active ? 1.0 : 0.0;
+    if (webgpuPost) webgpuPost.uniforms.uDitherEnabled.value = ps1Active ? 1.0 : 0.0;
     resize();
   };
 
   const render = () => {
     skyDome.position.set(camera.position.x, camera.position.y - 6, camera.position.z);
+    if (webgpuPost) {
+      if (ps1Active) {
+        webgpuPost.postProcessing.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+      return;
+    }
+
     if (ps1Active) {
       renderer.setRenderTarget(rt);
       renderer.render(scene, camera);
@@ -257,19 +382,20 @@ export function createGameRenderer(container, options = {}) {
   };
 
   const getStats = () => ({
-    drawCalls: renderer.info.render.calls,
-    triangles: renderer.info.render.triangles,
-    geometries: renderer.info.memory.geometries,
-    textures: renderer.info.memory.textures,
+    drawCalls: renderer.info?.render?.calls ?? 0,
+    triangles: renderer.info?.render?.triangles ?? 0,
+    geometries: renderer.info?.memory?.geometries ?? 0,
+    textures: renderer.info?.memory?.textures ?? 0,
   });
 
   const dispose = () => {
     resizeObs.disconnect();
     skyDome.geometry.dispose();
     skyDome.material.dispose();
-    postQuad.geometry.dispose();
-    postMat.dispose();
-    rt.dispose();
+    webgpuPost?.dispose?.();
+    if (postQuad) postQuad.geometry.dispose();
+    postMat?.dispose();
+    rt?.dispose();
     renderer.dispose();
     if (renderer.domElement.parentNode === container) {
       container.removeChild(renderer.domElement);
@@ -282,6 +408,7 @@ export function createGameRenderer(container, options = {}) {
     renderer,
     worldUniforms,
     heroUniforms,
+    getBackend: () => backend,
     setEnvironment,
     setPS1Enabled,
     isPS1Enabled: () => ps1Active,

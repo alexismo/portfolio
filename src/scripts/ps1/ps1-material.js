@@ -24,6 +24,9 @@ export function createPS1Uniforms({
  * textures, clip-space vertex jitter, and affine UV warping.
  */
 export function createPS1Material(sourceMat, sharedUniforms, options = {}) {
+  if (typeof sharedUniforms?.createMaterial === "function") {
+    return sharedUniforms.createMaterial(sourceMat, options);
+  }
   const rawMap = options.map !== undefined ? options.map : sourceMat?.map || null;
   const map = rawMap?.isTexture ? rawMap : null;
   if (map) {
