@@ -1,5 +1,16 @@
 const MUTE_STORAGE_KEY = "skate-muted";
-const PENTATONIC_SEMITONES = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24];
+export const PICKUP_MIN_SEMITONES = -7;   // warm fifth below original sample (~0.667x)
+export const PICKUP_MAX_SEMITONES = 17;   // bright two-octave rise (~2.67x)
+export const MAX_PICKUP_STREAK = 42;      // longest unbroken collectible sequence (Montréal)
+
+export function computePickupPitchRate(streak = 1, maxStreak = MAX_PICKUP_STREAK) {
+  const denom = Math.max(1, maxStreak - 1);
+  const step = Math.max(0, Math.min(denom, Math.floor(streak) - 1));
+  const t = step / denom;
+  const semitones =
+    PICKUP_MIN_SEMITONES + t * (PICKUP_MAX_SEMITONES - PICKUP_MIN_SEMITONES);
+  return Math.pow(2, semitones / 12);
+}
 
 /**
  * Real audio files currently present in public/game/sfx/.
@@ -374,6 +385,18 @@ export function createAudioEngine() {
       case "skate-duck":
         playNoise(dest, { freq: 380, endFreq: 210, q: 1.1, gain: 0.11 * v, start: t0, dur: 0.11 });
         break;
+      case "skate-powerslide":
+        playNoise(dest, { freq: 1450, endFreq: 520, q: 3.4, gain: 0.24 * v, start: t0, dur: 0.72 });
+        playNoise(dest, { freq: 720, endFreq: 290, q: 1.9, gain: 0.18 * v, start: t0, dur: 0.68 });
+        break;
+      case "skate-tail-pop":
+        playNoise(dest, { freq: 950, endFreq: 500, q: 1.9, gain: 0.26 * v, start: t0, dur: 0.045 });
+        playTone(dest, { freq: 210, endFreq: 82, type: "sine", gain: 0.28 * v, start: t0, dur: 0.085 });
+        break;
+      case "skate-board-catch":
+        playNoise(dest, { freq: 620, q: 1.7, gain: 0.24 * v, start: t0, dur: 0.05 });
+        playTone(dest, { freq: 165, endFreq: 95, type: "sine", gain: 0.18 * v, start: t0, dur: 0.07 });
+        break;
       case "collide-side-clip":
         playTone(dest, { freq: 170, endFreq: 95, type: "triangle", gain: 0.22 * v, start: t0, dur: 0.09 });
         playNoise(dest, { freq: 550, q: 1.6, gain: 0.14 * v, start: t0, dur: 0.08 });
@@ -425,9 +448,8 @@ export function createAudioEngine() {
     }
   };
 
-  const playPickup = (streak = 0) => {
-    const idx = Math.max(0, Math.min(PENTATONIC_SEMITONES.length - 1, Math.floor(streak)));
-    const rate = Math.pow(2, PENTATONIC_SEMITONES[idx] / 12);
+  const playPickup = (streak = 1) => {
+    const rate = computePickupPitchRate(streak);
     play("pickup-collect", { bus: "ui", volume: 0.62, rate });
   };
 

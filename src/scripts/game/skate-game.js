@@ -59,6 +59,12 @@ export function initSkateGame() {
 
   const winterThumb = appEl.dataset.skinWinterThumb || "";
   const summerThumb = appEl.dataset.skinSummerThumb || "";
+  const cityImages = {
+    montreal: appEl.dataset.cityMontrealImg || "",
+    umea: appEl.dataset.cityUmeaImg || "",
+    shanghai: appEl.dataset.cityShanghaiImg || "",
+  };
+  let arrowFlashTimer = 0;
 
   const loader = createAssetLoader();
   const audio = createAudioEngine();
@@ -134,6 +140,7 @@ export function initSkateGame() {
     toggle: 1,
     elapsed: 0,
     holdTimer: 0,
+    landLinger: -1,
   };
 
   const prefersReducedMotion = () =>
@@ -151,6 +158,7 @@ export function initSkateGame() {
     trickCam.mode = "none";
     trickCam.elapsed = 0;
     trickCam.holdTimer = 0;
+    trickCam.landLinger = -1;
   };
 
   const snapChaseCamera = () => {
@@ -170,7 +178,13 @@ export function initSkateGame() {
     state = next;
     appEl.dataset.state = next;
     if (startEl) startEl.hidden = next !== "start-screen";
-    if (hudEl) hudEl.hidden = next !== "running" && next !== "level-intro" && next !== "paused";
+    if (hudEl) {
+      hudEl.hidden =
+        next !== "running" &&
+        next !== "level-intro" &&
+        next !== "level-finish" &&
+        next !== "paused";
+    }
     if (completeEl) completeEl.hidden = next !== "level-complete";
     if (countdownEl && next !== "level-intro") countdownEl.hidden = true;
   };
@@ -244,7 +258,8 @@ export function initSkateGame() {
     showToast(`OLLIE +${pts}`, 950);
 
     trickCam.mode = "stage1-pop";
-    trickCam.holdTimer = ctx.kicker.stage2Trick ? 0.45 : 0.52;
+    trickCam.holdTimer = 2.4;
+    trickCam.landLinger = -1;
 
     if (ctx.kicker.stage2Trick && TRICK_BY_ID[ctx.kicker.stage2Trick]) {
       kickerCtx = {
@@ -294,7 +309,8 @@ export function initSkateGame() {
     skater?.startAirTrick(trick, ctx.kicker.heightBoost || 1);
     showToast(`OLLIE + ${trick.shortLabel} ×${combo}`, 1350);
     trickCam.mode = "stage2-showcase";
-    trickCam.holdTimer = 0.68;
+    trickCam.holdTimer = 2.6;
+    trickCam.landLinger = -1;
     kickerCtx = null;
     input.setMode("gameplay");
   };
@@ -372,8 +388,14 @@ export function initSkateGame() {
     }
     const isFine = Boolean(window.matchMedia?.("(pointer: fine)")?.matches);
     const hasLongSeq = (trick.keySeq?.length || 0) >= 4;
+    const isDualStickGp =
+      trick.gamepad?.type === "dual-stick" && input.getInputSource() === "gamepad";
     const maxRealSec =
-      trick.fingers === 2 ? (isFine ? 2.6 : 2.15) : hasLongSeq ? 2.15 : 1.75;
+      isDualStickGp || (trick.fingers === 2 && isFine)
+        ? 2.6
+        : trick.fingers === 2 || hasLongSeq
+          ? 2.15
+          : 1.75;
     audio.play("slowmo-enter", { bus: "ui", volume: 0.75 });
     audio.setSlowMo(true);
     loop.setTimeScaleTarget(0.2, 0.1);
@@ -565,6 +587,11 @@ export function initSkateGame() {
       audio.unlock();
       audio.play("ui-select", { bus: "ui", volume: 0.52 });
     },
+    onRadioMove: (groupEl, delta) => {
+      if (groupEl?.dataset?.cityCarousel === undefined) return false;
+      stepCityCarousel(delta, { focusRadio: true, showFocusRing: true });
+      return true;
+    },
   });
 
   const openPause = () => {
@@ -595,21 +622,13 @@ export function initSkateGame() {
 
   const cycleCityFromShoulder = (delta) => {
     if (state !== "start-screen") return;
-    const idx = LEVELS.findIndex((l) => l.id === activeLevel.id);
-    const nextLevel = LEVELS[(idx + delta + LEVELS.length) % LEVELS.length];
     const hadCityFocus = Boolean(
       document.activeElement?.matches?.("[data-start-city]")
     );
-    handleCitySelect(nextLevel.id);
-    if (hadCityFocus) {
-      const nextBtn = startEl?.querySelector(
-        `[data-start-city="${nextLevel.id}"]`
-      );
-      if (nextBtn) {
-        setFocusNavVisible(true);
-        nextBtn.focus({ preventScroll: true });
-      }
-    }
+    stepCityCarousel(delta, {
+      focusRadio: hadCityFocus,
+      showFocusRing: hadCityFocus,
+    });
   };
 
   const input = createInputController(viewportEl, {
@@ -625,11 +644,14 @@ export function initSkateGame() {
       appEl.dataset.inputMode = src;
       if (src === "gamepad") setFocusNavVisible(true);
       gestureOverlay?.setInputMode(src);
-      syncCityButtons();
     },
     onGamepadConnect: () => {
       audio.unlock();
       audio.play("ui-controller", { bus: "ui", volume: 0.8 });
+      setFocusNavVisible(true);
+      if (input.getMode() === "ui" && !menuNav.isFocusInsideActive()) {
+        menuNav.focusDefault({ notify: false });
+      }
       showToast("Controller connected", 1400);
     },
     onKeyboardNav: () => {
@@ -831,31 +853,60 @@ export function initSkateGame() {
     }
   };
 
-  const formatHintText = () => {
-    const src = input.getInputSource();
-    const controlHint =
-      src === "gamepad"
-        ? "Left Stick / D-pad to navigate & move · A to select · Right Stick / shoulders for tricks"
-        : src === "keyboard"
-          ? "Arrows / WASD to navigate & move · Enter to select · tap trick combos off kickers"
-          : "Swipe to move, draw tricks off kickers";
-    return `Collect ${activeLevel.pickupLabel} & spell ${activeLevel.word} · ${controlHint}`;
+  const flashCarouselArrow = (delta) => {
+    if (!startEl || !delta) return;
+    const prevBtn = startEl.querySelector("[data-carousel-prev]");
+    const nextBtn = startEl.querySelector("[data-carousel-next]");
+    prevBtn?.classList.remove("is-pressed");
+    nextBtn?.classList.remove("is-pressed");
+    const target = delta < 0 ? prevBtn : nextBtn;
+    if (!target) return;
+    // Force reflow so rapid presses replay cleanly
+    void target.offsetWidth;
+    target.classList.add("is-pressed");
+    if (arrowFlashTimer) window.clearTimeout(arrowFlashTimer);
+    arrowFlashTimer = window.setTimeout(() => {
+      prevBtn?.classList.remove("is-pressed");
+      nextBtn?.classList.remove("is-pressed");
+      arrowFlashTimer = 0;
+    }, 170);
   };
 
-  const syncCityButtons = () => {
+  const syncCityButtons = ({ dir = 0, announce = false } = {}) => {
     if (!startEl) return;
+    const activeIdx = Math.max(
+      0,
+      LEVELS.findIndex((l) => l.id === activeLevel.id)
+    );
     for (const btn of startEl.querySelectorAll("[data-start-city]")) {
-      btn.setAttribute("aria-pressed", String(btn.dataset.startCity === activeLevel.id));
+      const isActive = btn.dataset.startCity === activeLevel.id;
+      btn.setAttribute("aria-checked", String(isActive));
+      btn.tabIndex = isActive ? 0 : -1;
+      btn.hidden = !isActive;
+      if (isActive && dir !== 0) {
+        btn.dataset.slideDir = dir > 0 ? "next" : "prev";
+      } else if (!isActive) {
+        delete btn.dataset.slideDir;
+      }
+      const pips = btn.querySelectorAll(".thps-city-pip");
+      pips.forEach((pip, i) => {
+        pip.classList.toggle("is-active", i === activeIdx);
+      });
     }
-    const routeEl = startEl.querySelector(".skate-start-route");
-    if (routeEl) routeEl.textContent = `${activeLevel.name} · ${activeLevel.subtitle}`;
+    const cityShort = activeLevel.name.split(",")[0];
     const playBtn = startEl.querySelector("[data-start-play]");
-    if (playBtn) playBtn.textContent = `Play ${activeLevel.name.split(",")[0]}`;
-    const hintEl = startEl.querySelector(".skate-start-hint");
-    if (hintEl) hintEl.textContent = formatHintText();
+    if (playBtn) {
+      playBtn.setAttribute("aria-label", `Drop in — ${cityShort}`);
+    }
+    if (announce) {
+      const statusEl = startEl.querySelector("[data-city-status]");
+      if (statusEl) {
+        statusEl.textContent = `${cityShort}, ${activeIdx + 1} of ${LEVELS.length}`;
+      }
+    }
   };
 
-  const handleCitySelect = (cityId) => {
+  const handleCitySelect = (cityId, { dir = 0, announce = false } = {}) => {
     const next = LEVEL_BY_ID[cityId];
     if (!next || next.id === activeLevel.id) return;
     activeLevel = next;
@@ -863,33 +914,106 @@ export function initSkateGame() {
       disposeActiveLevel();
       skater?.reset({ trackPreview: true, victory: false, groundY: 0 });
     }
-    syncCityButtons();
+    syncCityButtons({ dir, announce });
     audio.play("ui-select", { bus: "ui", volume: 0.75 });
     audio.setCityAmbience(activeLevel.id);
     loadAndMountHeroScene(activeLevel);
   };
 
+  const stepCityCarousel = (
+    delta,
+    { focusRadio = false, showFocusRing = false } = {}
+  ) => {
+    const idx = LEVELS.findIndex((l) => l.id === activeLevel.id);
+    const nextIdx = (idx + delta + LEVELS.length) % LEVELS.length;
+    const nextLevel = LEVELS[nextIdx];
+    flashCarouselArrow(delta);
+    handleCitySelect(nextLevel.id, { dir: delta, announce: true });
+    if (focusRadio) {
+      if (showFocusRing) setFocusNavVisible(true);
+      const nextBtn = startEl?.querySelector(
+        `[data-start-city="${nextLevel.id}"]`
+      );
+      nextBtn?.focus({ preventScroll: true });
+    }
+  };
+
   const buildStartScreenDOM = () => {
     if (!startEl) return;
-    const cityPillsHtml = LEVELS.map(
-      (lvl) =>
-        `<button type="button" class="skate-pill skate-pill--compact" data-start-city="${lvl.id}" aria-pressed="${lvl.id === activeLevel.id}">${lvl.name.split(",")[0]}</button>`
-    ).join("");
+    const activeIdx = Math.max(
+      0,
+      LEVELS.findIndex((l) => l.id === activeLevel.id)
+    );
+    const cityCardsHtml = LEVELS.map((lvl) => {
+      const isActive = lvl.id === activeLevel.id;
+      const cityShort = lvl.name.split(",")[0];
+      const imgSrc = cityImages[lvl.id] || "";
+      const pipsHtml = LEVELS.map(
+        (_, i) =>
+          `<span class="thps-city-pip${i === activeIdx ? " is-active" : ""}"></span>`
+      ).join("");
+      return `
+        <button
+          type="button"
+          role="radio"
+          class="thps-city-card"
+          data-start-city="${lvl.id}"
+          aria-checked="${isActive}"
+          tabindex="${isActive ? 0 : -1}"
+          ${isActive ? "" : "hidden"}
+        >
+          ${imgSrc ? `<img class="thps-city-card-img" src="${imgSrc}" alt="" draggable="false" />` : ""}
+          <span class="thps-city-card-scanlines" aria-hidden="true"></span>
+          <span class="thps-city-card-scrim" aria-hidden="true"></span>
+          <span class="thps-city-card-name">${cityShort}</span>
+          <span class="thps-city-pips" aria-hidden="true">${pipsHtml}</span>
+        </button>
+      `;
+    }).join("");
+
+    const activeShort = activeLevel.name.split(",")[0];
     startEl.innerHTML = `
       <div class="skate-start-top">
-        <div class="skate-start-brand">
-          <a href="/" class="skate-pill skate-pill--compact">← Back</a>
-          <h1 class="skate-start-title">Skate</h1>
-        </div>
+        <h1 class="skate-start-title"><span class="thps-wordmark">SKATE</span></h1>
         <div class="skate-start-controls">
           <button type="button" class="skate-pill skate-pill--compact" data-start-sound aria-pressed="${!audio.isMuted()}">${audio.isMuted() ? "Muted" : "Sound"}</button>
-          <button type="button" class="skate-pill skate-pill--compact" data-start-assist aria-pressed="false">Draw tricks</button>
-          <button type="button" class="skate-pill skate-pill--compact" data-start-ps1 aria-pressed="true">PS1 FX</button>
         </div>
       </div>
       <div class="skate-start-bottom">
-        <div class="skate-city-row" role="group" aria-label="Choose city">${cityPillsHtml}</div>
-        <p class="skate-start-route">${activeLevel.name} · ${activeLevel.subtitle}</p>
+        <div class="thps-city-carousel">
+          <button type="button" class="thps-carousel-arrow thps-carousel-arrow--prev" data-carousel-prev tabindex="-1" aria-label="Previous city">
+            <svg viewBox="0 0 36 44" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="thps-arrow-grad-l" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#ff8c33" />
+                  <stop offset="52%" stop-color="#f04a1d" />
+                  <stop offset="100%" stop-color="#a82406" />
+                </linearGradient>
+              </defs>
+              <path d="M29 5 L29 14 L34 14 L34 30 L29 30 L29 39 L5 22 Z" fill="url(#thps-arrow-grad-l)" stroke="#05070b" stroke-width="3.2" stroke-linejoin="miter" />
+              <path d="M26 10 L10 22 L26 16 Z" fill="#ffd8a8" opacity="0.55" />
+            </svg>
+          </button>
+          <div class="thps-carousel-frame">
+            <div class="thps-city-radiogroup" role="radiogroup" aria-label="Choose city" data-city-carousel>
+              ${cityCardsHtml}
+            </div>
+          </div>
+          <button type="button" class="thps-carousel-arrow thps-carousel-arrow--next" data-carousel-next tabindex="-1" aria-label="Next city">
+            <svg viewBox="0 0 36 44" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="thps-arrow-grad-r" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#ff8c33" />
+                  <stop offset="52%" stop-color="#f04a1d" />
+                  <stop offset="100%" stop-color="#a82406" />
+                </linearGradient>
+              </defs>
+              <path d="M7 5 L7 14 L2 14 L2 30 L7 30 L7 39 L31 22 Z" fill="url(#thps-arrow-grad-r)" stroke="#05070b" stroke-width="3.2" stroke-linejoin="miter" />
+              <path d="M10 10 L26 22 L10 16 Z" fill="#ffd8a8" opacity="0.55" />
+            </svg>
+          </button>
+          <p class="visually-hidden" role="status" aria-live="polite" data-city-status></p>
+        </div>
         <div class="skate-skin-row" role="group" aria-label="Character skin">
           <button type="button" class="skate-skin-chip" data-skin="winter" aria-pressed="${activeSkinId === "winter"}">
             <span class="skate-skin-thumb">${winterThumb ? `<img src="${winterThumb}" alt="" role="presentation" />` : ""}</span>
@@ -900,10 +1024,9 @@ export function initSkateGame() {
             <span>Summer</span>
           </button>
         </div>
-        <button type="button" class="skate-pill skate-pill--solid skate-pill--wide" data-start-play>
-          Play ${activeLevel.name.split(",")[0]}
+        <button type="button" class="thps-drop-in-btn" data-start-play aria-label="Drop in — ${activeShort}">
+          <span class="thps-drop-in-text">Drop in</span>
         </button>
-        <p class="skate-start-hint">Collect ${activeLevel.pickupLabel} &amp; spell ${activeLevel.word} · Swipe to move, draw tricks off kickers</p>
       </div>
     `;
 
@@ -919,20 +1042,57 @@ export function initSkateGame() {
       syncStartButtons();
       syncPauseButtons();
     });
-    startEl.querySelector("[data-start-ps1]")?.addEventListener("click", () => {
+    startEl.querySelector("[data-carousel-prev]")?.addEventListener("click", () => {
       audio.unlock();
-      gameRenderer.setPS1Enabled(!gameRenderer.isPS1Enabled());
-      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
-      syncStartButtons();
+      stepCityCarousel(-1);
     });
-    startEl.querySelector("[data-start-assist]")?.addEventListener("click", () => {
+    startEl.querySelector("[data-carousel-next]")?.addEventListener("click", () => {
       audio.unlock();
-      keyboardAssist = !keyboardAssist;
-      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
-      syncStartButtons();
+      stepCityCarousel(1);
     });
+
+    const radioGroup = startEl.querySelector("[data-city-carousel]");
+    let swipeStart = null;
+    radioGroup?.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      swipeStart = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    });
+    radioGroup?.addEventListener("pointerup", (e) => {
+      if (!swipeStart || swipeStart.id !== e.pointerId) return;
+      const dx = e.clientX - swipeStart.x;
+      const dy = e.clientY - swipeStart.y;
+      swipeStart = null;
+      if (Math.abs(dx) >= 36 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+        audio.unlock();
+        stepCityCarousel(dx < 0 ? 1 : -1);
+      }
+    });
+    radioGroup?.addEventListener("pointercancel", () => {
+      swipeStart = null;
+    });
+    radioGroup?.addEventListener("keydown", (e) => {
+      if (e.code === "Home" || e.code === "End") {
+        e.preventDefault();
+        audio.unlock();
+        const targetIdx = e.code === "Home" ? 0 : LEVELS.length - 1;
+        const currIdx = LEVELS.findIndex((l) => l.id === activeLevel.id);
+        if (targetIdx !== currIdx) {
+          const dir = targetIdx > currIdx ? 1 : -1;
+          flashCarouselArrow(dir);
+          handleCitySelect(LEVELS[targetIdx].id, { dir, announce: true });
+        }
+        setFocusNavVisible(true);
+        startEl
+          .querySelector(`[data-start-city="${activeLevel.id}"]`)
+          ?.focus({ preventScroll: true });
+      }
+    });
+
     for (const btn of startEl.querySelectorAll("[data-start-city]")) {
-      btn.addEventListener("click", () => handleCitySelect(btn.dataset.startCity));
+      btn.addEventListener("click", () => {
+        audio.unlock();
+        handleCitySelect(btn.dataset.startCity, { announce: true });
+      });
     }
     for (const chip of startEl.querySelectorAll(".skate-skin-chip[data-skin]")) {
       chip.addEventListener("click", () => handleSkinSelect(chip.dataset.skin));
@@ -1129,9 +1289,20 @@ export function initSkateGame() {
     }
   };
 
+  let latestGpSnapshot = input.getGamepadSnapshot();
+
   const loop = createGameLoop({
+    onFrameInput: ({ rawDt }) => {
+      latestGpSnapshot = input.pollGamepad(rawDt);
+      if (
+        state === "running" &&
+        kickerCtx &&
+        (kickerCtx.stage === 1 || kickerCtx.stage === 2)
+      ) {
+        gestureRecognizer?.pollGamepad(latestGpSnapshot, rawDt);
+      }
+    },
     onFixedUpdate: ({ simDt, realDt, elapsed }) => {
-      const gpSnapshot = input.pollGamepad(realDt);
       if (!skater || state === "paused") return;
 
       if (state === "level-intro") {
@@ -1192,13 +1363,10 @@ export function initSkateGame() {
 
         if (kickerCtx) {
           if (kickerCtx.stage === 1 || kickerCtx.stage === 2) {
-            gestureRecognizer?.pollGamepad(gpSnapshot, realDt);
-            if (kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2)) {
-              kickerCtx.remainingRealSec -= realDt;
-              if (kickerCtx.remainingRealSec <= 0) {
-                if (kickerCtx.stage === 1) resolveStage1Miss(kickerCtx);
-                else resolveStage2Miss();
-              }
+            kickerCtx.remainingRealSec -= realDt;
+            if (kickerCtx.remainingRealSec <= 0) {
+              if (kickerCtx.stage === 1) resolveStage1Miss(kickerCtx);
+              else resolveStage2Miss();
             }
           } else if (kickerCtx.awaitingStage2) {
             if (s.grounded) kickerCtx = null;
@@ -1225,10 +1393,30 @@ export function initSkateGame() {
 
         if (distance >= track.trackLength) {
           cancelKickerSlowMo(true);
-          skater.setVictoryMode(true);
-          showCompleteScreen();
+          setState("level-finish");
+          input.setMode("ui");
+          audio.updateRoll({ active: false, grounded: false, speed: 0 });
+          skater.startFinishSequence({ groundY: track.getGroundHeight(s.z) });
         }
         return;
+      }
+
+      if (state === "level-finish" && track) {
+        const sFinish = skater.getState();
+        skater.update({
+          simDt: realDt,
+          realDt,
+          groundY: track.getGroundHeight(sFinish.z),
+          trackLength: track.trackLength,
+          running: false,
+          finish: true,
+        });
+        track.update(skater.getState().z, 0, elapsed);
+        return;
+      }
+
+      if (state === "level-complete" && track) {
+        track.update(skater.getState().z, 0, elapsed);
       }
 
       audio.updateRoll({ active: false, grounded: false, speed: 0 });
@@ -1247,7 +1435,7 @@ export function initSkateGame() {
       if (skater) {
         const s = skater.getState();
         if (state === "start-screen" || state === "boot-loading" || state === "level-loading") {
-          heroScene?.update?.(elapsed);
+          heroScene?.update?.(elapsed, cam);
           const orbit = Math.sin(elapsed * 0.45) * 0.42;
           if (Math.abs(cam.fov - 52) > 0.05) {
             cam.fov = 52;
@@ -1256,19 +1444,32 @@ export function initSkateGame() {
           cam.position.set(s.x + orbit, s.y + 1.32, s.z + 3.45);
           cam.lookAt(s.x, s.y + 0.62, s.z - 0.5);
         } else if (state === "level-complete") {
-          const orbit = Math.sin(elapsed * 0.7) * 0.9;
-          if (Math.abs(cam.fov - 52) > 0.05) {
-            cam.fov = 52;
+          const orbit = Math.sin(elapsed * 0.55) * 0.85;
+          if (Math.abs(cam.fov - 48) > 0.05) {
+            cam.fov = 48;
             cam.updateProjectionMatrix();
           }
-          cam.position.set(s.x + orbit, s.y + 1.8, s.z + 4.5);
-          cam.lookAt(s.x, s.y + 1.0, s.z);
+          cam.position.set(s.x + orbit, s.y + 1.65, s.z + 4.35);
+          cam.lookAt(s.x, s.y + 0.98, s.z);
         } else {
-          const inSlowMo = Boolean(kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2));
-          if (!inSlowMo && trickCam.holdTimer > 0) {
-            trickCam.holdTimer -= realDt;
-            if (trickCam.holdTimer <= 0 || s.grounded || s.vy < -2.4 || state !== "running") {
+          const inFinish = state === "level-finish";
+          const inSlowMo =
+            !inFinish && Boolean(kickerCtx && (kickerCtx.stage === 1 || kickerCtx.stage === 2));
+          if (!inSlowMo && trickCam.mode !== "none") {
+            if (state !== "running") {
               resetTrickCamera();
+            } else {
+              trickCam.holdTimer -= realDt;
+              if (trickCam.holdTimer <= 0) {
+                resetTrickCamera();
+              } else if (s.grounded && !s.activeTrick && !kickerCtx?.awaitingStage2) {
+                if (trickCam.landLinger < 0) {
+                  trickCam.landLinger = 0.14;
+                } else {
+                  trickCam.landLinger -= realDt;
+                  if (trickCam.landLinger <= 0) resetTrickCamera();
+                }
+              }
             }
           }
           if (inSlowMo || trickCam.mode !== "none") {
@@ -1276,8 +1477,8 @@ export function initSkateGame() {
           }
 
           const groundY = track ? track.getGroundHeight(s.z) : 0;
-          const isStage2 = kickerCtx?.stage === 2 || trickCam.mode === "stage2-showcase";
-          const isStage1 = kickerCtx?.stage === 1 || trickCam.mode === "stage1-pop";
+          const isStage2 = !inFinish && (kickerCtx?.stage === 2 || trickCam.mode === "stage2-showcase");
+          const isStage1 = !inFinish && (kickerCtx?.stage === 1 || trickCam.mode === "stage1-pop");
 
           let tOffX;
           let tOffY;
@@ -1289,7 +1490,17 @@ export function initSkateGame() {
           let tRoll;
           let damp;
 
-          if (isStage2) {
+          if (inFinish) {
+            tOffX = 0.25;
+            tOffY = 1.55;
+            tOffZ = 4.1;
+            tLookX = 0;
+            tLookY = 0.96;
+            tLookZ = 0;
+            tFov = 48;
+            tRoll = 0;
+            damp = 4.6;
+          } else if (isStage2) {
             const orbit = reducedMotion ? 0 : Math.sin(trickCam.elapsed * 1.7) * 0.32;
             tOffX = trickCam.side * 1.56 + orbit * 0.4;
             tOffY = Math.max(groundY + 0.46 - s.y, -0.12);
@@ -1399,6 +1610,12 @@ export function initSkateGame() {
         lettersCollected: c.lettersCollected ?? 0,
         lettersTotal: c.lettersTotal ?? 0,
         lettersMask: c.lettersMask ?? 0,
+        inputMode: input.getInputSource(),
+        gamepadConnected: Boolean(latestGpSnapshot?.connected),
+        gamepadId: latestGpSnapshot?.id || "",
+        gamepadMapping: latestGpSnapshot?.mapping || "",
+        secureContext:
+          typeof window !== "undefined" ? Boolean(window.isSecureContext) : true,
         drawCalls: stats.drawCalls,
         triangles: stats.triangles,
       };
@@ -1450,6 +1667,18 @@ export function initSkateGame() {
           audio.play("skate-land", { bus: "world", volume: hard ? 0.9 : 0.62 }),
         onBoardDrop: () =>
           audio.play("skate-land", { bus: "world", volume: 0.72 }),
+        onPowerslide: () =>
+          audio.play("skate-powerslide", { bus: "world", volume: 0.9 }),
+        onFinishPop: () =>
+          audio.play("skate-tail-pop", { bus: "world", volume: 0.85 }),
+        onFinishCatch: () =>
+          audio.play("skate-board-catch", { bus: "world", volume: 0.82 }),
+        onFinishComplete: () => {
+          if (state === "level-finish") {
+            skater.setVictoryMode(true);
+            showCompleteScreen();
+          }
+        },
       });
 
       gameRenderer.setEnvironment(activeLevel.environment);
@@ -1461,7 +1690,6 @@ export function initSkateGame() {
       if (input.getInputSource() !== "touch") {
         menuNav.focusDefault({ notify: false });
       }
-      loop.start();
     } catch (err) {
       if (disposed) return;
       console.error("Failed to boot /skate:", err);
@@ -1472,6 +1700,7 @@ export function initSkateGame() {
     }
   };
 
+  loop.start();
   boot();
 
   const cleanup = () => {

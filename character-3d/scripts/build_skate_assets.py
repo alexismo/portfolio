@@ -312,9 +312,9 @@ def build_skate_animations(arm_obj):
         actions[name] = (act, n_frames)
         print(f"[skate-anim] Built {name}: {n_frames} frames ({n_frames/30.0:.2f}s)")
 
-    # Shared regular-stance feet
-    FOOT_NOSE = (0.205, 0.006, 0.125)
-    FOOT_TAIL = (-0.215, 0.004, 0.125)
+    # Shared regular-stance feet (shifted heelside +Y so boot mid-soles sit dead-center on deck y=0)
+    FOOT_NOSE = (0.205, 0.064, 0.125)
+    FOOT_TAIL = (-0.220, 0.072, 0.125)
     POLE_L = (0.34, -0.95, 0.10)
     POLE_R = (-0.34, -0.95, 0.10)
 
@@ -514,81 +514,230 @@ def build_skate_animations(arm_obj):
         return lerp_pose(step_pose, cruise0, turn_blend)
 
     def pose_push(t):
-        # Regular-stance push: left foot centered over front trucks, pushing right foot
-        # pointed straight forward (+X, +88 deg), forward-bending knees & counter-swinging arms
+        # Regular-stance power push modeled on Skate IQ (5:56-6:02, mirrored goofy -> regular):
+        #   0.00..0.24: pivot front foot forward (+80 deg), reach right foot past nose beside front wheels
+        #   0.24..0.40: deep squat over front truck, plant right forefoot beside front-to-mid board
+        #   0.40..0.62: stay low, explosive backward drive to full extension with plantarflexion + toe flex
+        #   0.62..0.78: high kickback follow-through behind tail with peak forward torso hinge
+        #   0.78..1.00: smooth recovery arc back onto FOOT_TAIL & SkateCruise(0.0)
         def lerp(a, b, k):
             return a + (b - a) * k
 
         def lerp3(a, b, k):
             return (lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k))
 
-        if t < 0.16:
-            open_env = smooth(t / 0.16)
-        elif t < 0.78:
-            open_env = 1.0
-        else:
-            open_env = 1.0 - smooth((t - 0.78) / 0.22)
+        def lerp_arm(a0, a1, k):
+            return (
+                lerp3(a0[0], a1[0], k),
+                lerp3(a0[1], a1[1], k),
+                lerp3(a0[2], a1[2], k),
+                lerp(a0[3], a1[3], k),
+            )
 
-        plant_env = math.sin(smooth((t - 0.16) / 0.62) * math.pi) if 0.16 < t < 0.78 else 0.0
+        def lerp_pose(p0, p1, k):
+            out = {}
+            for key in p0:
+                v0 = p0[key]
+                v1 = p1.get(key, 0.0 if isinstance(v0, (int, float)) else v0)
+                if isinstance(v0, bool):
+                    out[key] = v1 if k >= 0.5 else v0
+                elif isinstance(v0, (int, float)):
+                    out[key] = lerp(v0, v1, k)
+                elif len(v0) == 4 and isinstance(v0[0], tuple):
+                    out[key] = lerp_arm(v0, v1, k)
+                else:
+                    out[key] = lerp3(v0, v1, k)
+            return out
 
-        # Right pushing foot path along toeside edge (-Y)
-        if t < 0.28:
-            u = smooth(t / 0.28)
-            r_x = lerp(-0.215, 0.34, u)
-            r_y = lerp(0.004, -0.22, u)
-            r_z = lerp(0.125, 0.068, u)
-            r_pitch = -10.0 * math.sin(u * math.pi)
-        elif t < 0.68:
-            u = (t - 0.28) / 0.40
-            r_x = lerp(0.34, -0.38, u)
-            r_y = -0.22
-            r_z = 0.045 + 0.012 * u
-            r_pitch = 22.0 * smooth((u - 0.55) / 0.45)
-        else:
-            u = smooth((t - 0.68) / 0.32)
-            lift = math.sin(u * math.pi)
-            r_x = lerp(-0.38, -0.215, u)
-            r_y = lerp(-0.22, 0.004, u)
-            r_z = lerp(0.057, 0.125, u) + 0.07 * lift
-            r_pitch = 22.0 * (1.0 - u)
+        # Convert cruise0 arm directions into world space so arms_follow_chest stays False (zero snapping)
+        cruise0 = pose_cruise(0.0)
+        c_hips_wrot = bc.euler_mat(*cruise0["hips_rot"])
+        c_spine_wrot = c_hips_wrot @ bc.euler_mat(*cruise0["spine_rot"])
+        c_chest_wrot = c_spine_wrot @ bc.euler_mat(*cruise0["chest_rot"])
+        c_arm_L_w = (
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][0])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][1])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][2])),
+            cruise0["arm_L"][3],
+        )
+        c_arm_R_w = (
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][0])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][1])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][2])),
+            cruise0["arm_R"][3],
+        )
 
-        # Left standing foot centered over front trucks, pointed forward along deck
-        l_x = lerp(FOOT_NOSE[0], 0.115, open_env)
-        l_y = lerp(FOOT_NOSE[1], 0.0, open_env)
-        l_yaw = lerp(18.0, 86.0, open_env)
-        r_yaw = lerp(-8.0, 88.0, open_env)
+        # Shared keyframe pose dicts (world-space arms)
+        p_cruise = {
+            **cruise0,
+            "arm_L": c_arm_L_w,
+            "arm_R": c_arm_R_w,
+            "arms_follow_chest": False,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 0.0,
+            "toe_bend_L": 0.0,
+            "toe_bend_R": 0.0,
+        }
 
-        # Counter-swinging arms: +1 when right leg reaches forward, -1 when pushing back
-        arm_drive = math.cos(min(1.0, max(0.0, (t - 0.26) / 0.44)) * math.pi) * open_env
-
-        return {
-            "hips_loc": (0.095 * open_env, -0.02 * open_env, -0.072 - 0.048 * plant_env),
-            "hips_rot": (7.0 + 7.0 * plant_env, 3.0 * open_env, lerp(-4.0, 40.0, open_env)),
-            "spine_rot": (6.0 + 6.0 * plant_env, -2.0 * open_env, lerp(10.0, 16.0, open_env)),
-            "chest_rot": (4.0 + 3.0 * plant_env, 0.0, lerp(14.0, 16.0, open_env)),
-            "neck_rot": (-3.0 - 4.0 * plant_env, 0.0, lerp(18.0, 4.0, open_env)),
-            "head_rot": (-5.0 - 5.0 * plant_env, 0.0, lerp(38.0, 0.0, open_env)),
+        # Key 1 (t=0.24): Forward reach past nose, front foot pivoted longitudinal over front bolts
+        p_reach = {
+            "hips_loc": (0.130, -0.025, -0.175),
+            "hips_rot": (18.0, 2.0, 66.0),
+            "spine_rot": (11.0, 0.0, 2.0),
+            "chest_rot": (7.0, 0.0, 0.0),
+            "neck_rot": (-14.0, 0.0, 0.0),
+            "head_rot": (-14.0, 0.0, 0.0),
             "arm_L": (
-                (0.28 + 0.30 * arm_drive, -0.14 - 0.12 * open_env, -0.84),
-                (0.32 + 0.38 * arm_drive, -0.22 - 0.12 * open_env, -0.62 + 0.16 * max(0.0, arm_drive)),
-                (0.28 + 0.34 * arm_drive, -0.20 - 0.10 * open_env, -0.64 + 0.14 * max(0.0, arm_drive)),
+                (0.46, -0.12, -0.88),
+                (0.58, -0.16, -0.80),
+                (0.56, -0.14, -0.82),
                 0.0,
             ),
             "arm_R": (
-                (-0.26 - 0.28 * arm_drive, -0.10 - 0.12 * open_env, -0.86),
-                (-0.28 - 0.36 * arm_drive, -0.20 - 0.10 * open_env, -0.66 + 0.16 * max(0.0, -arm_drive)),
-                (-0.24 - 0.32 * arm_drive, -0.18 - 0.08 * open_env, -0.68 + 0.14 * max(0.0, -arm_drive)),
+                (-0.44, -0.14, -0.88),
+                (-0.34, -0.16, -0.92),
+                (-0.30, -0.14, -0.94),
                 0.0,
             ),
             "arms_follow_chest": False,
-            "foot_L": (l_x, l_y, 0.125),
-            "foot_R": (r_x, r_y, max(0.045, r_z)),
-            "pole_L": lerp3(POLE_L, (0.96, -0.24, 0.12), open_env),
-            "pole_R": lerp3(POLE_R, (0.92, -0.30, 0.08), open_env),
-            "foot_yaw_L": l_yaw,
-            "foot_yaw_R": r_yaw,
-            "foot_pitch_R": r_pitch,
+            "foot_L": (0.205, 0.005, 0.125),
+            "foot_R": (0.39, -0.22, 0.140),
+            "pole_L": (0.96, -0.24, 0.12),
+            "pole_R": (0.95, -0.28, 0.10),
+            "foot_yaw_L": 80.0,
+            "foot_yaw_R": 84.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": -12.0,
+            "toe_bend_L": 0.0,
+            "toe_bend_R": 0.0,
         }
+
+        # Key 2 (t=0.40): Deep squat over front truck, forefoot/ball-first contact beside front-to-mid board
+        p_plant = {
+            "hips_loc": (0.160, -0.032, -0.225),
+            "hips_rot": (24.0, 2.0, 68.0),
+            "spine_rot": (14.0, 0.0, 0.0),
+            "chest_rot": (10.0, 0.0, 0.0),
+            "neck_rot": (-20.0, 0.0, 0.0),
+            "head_rot": (-20.0, 0.0, 0.0),
+            "arm_L": (
+                (0.06, 0.04, -0.99),
+                (0.14, 0.00, -0.99),
+                (0.12, -0.02, -0.99),
+                0.0,
+            ),
+            "arm_R": (
+                (0.28, -0.18, -0.94),
+                (0.30, -0.20, -0.93),
+                (0.26, -0.18, -0.95),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.205, 0.005, 0.125),
+            "foot_R": (0.16, -0.22, 0.070),
+            "pole_L": (0.96, -0.24, 0.12),
+            "pole_R": (0.95, -0.28, 0.10),
+            "foot_yaw_L": 80.0,
+            "foot_yaw_R": 84.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 12.0,
+            "toe_bend_L": 0.0,
+            "toe_bend_R": -10.0,
+        }
+
+        # Key 3 (t=0.62): Explosive backward drive to near-full extension, strong plantarflexion & toe-flex
+        p_drive = {
+            "hips_loc": (0.148, -0.026, -0.220),
+            "hips_rot": (28.0, 2.0, 68.0),
+            "spine_rot": (16.0, 0.0, 0.0),
+            "chest_rot": (12.0, 0.0, 0.0),
+            "neck_rot": (-23.0, 0.0, 0.0),
+            "head_rot": (-23.0, 0.0, 0.0),
+            "arm_L": (
+                (-0.68, -0.02, -0.73),
+                (-0.76, -0.02, -0.65),
+                (-0.74, -0.02, -0.67),
+                0.0,
+            ),
+            "arm_R": (
+                (0.50, -0.20, -0.84),
+                (0.32, -0.14, -0.94),
+                (0.28, -0.12, -0.95),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.205, 0.005, 0.125),
+            "foot_R": (-0.36, -0.22, 0.105),
+            "pole_L": (0.96, -0.24, 0.12),
+            "pole_R": (0.95, -0.28, 0.10),
+            "foot_yaw_L": 80.0,
+            "foot_yaw_R": 84.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 36.0,
+            "toe_bend_L": 0.0,
+            "toe_bend_R": -32.0,
+        }
+
+        # Key 4 (t=0.78): High kickback follow-through behind tail, peak forward torso hinge
+        p_kick = {
+            "hips_loc": (0.135, -0.022, -0.212),
+            "hips_rot": (30.0, 2.0, 66.0),
+            "spine_rot": (17.0, 0.0, 0.0),
+            "chest_rot": (12.0, 0.0, 0.0),
+            "neck_rot": (-24.0, 0.0, 0.0),
+            "head_rot": (-24.0, 0.0, 0.0),
+            "arm_L": (
+                (-0.74, -0.04, -0.67),
+                (-0.84, -0.04, -0.54),
+                (-0.82, -0.04, -0.57),
+                0.0,
+            ),
+            "arm_R": (
+                (0.46, -0.22, -0.86),
+                (0.20, -0.14, -0.97),
+                (0.16, -0.12, -0.98),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.205, 0.005, 0.125),
+            "foot_R": (-0.44, -0.18, 0.40),
+            "pole_L": (0.96, -0.24, 0.12),
+            "pole_R": (0.95, -0.28, 0.10),
+            "foot_yaw_L": 80.0,
+            "foot_yaw_R": 84.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 28.0,
+            "toe_bend_L": 0.0,
+            "toe_bend_R": 0.0,
+        }
+
+        if t < 0.24:
+            u = smooth(t / 0.24)
+            pose = lerp_pose(p_cruise, p_reach, u)
+            # Clear ground smoothly during swing forward
+            rx, ry, rz = pose["foot_R"]
+            pose["foot_R"] = (rx, ry, rz + 0.040 * math.sin(u * math.pi))
+            return pose
+        if t < 0.40:
+            u = smooth((t - 0.24) / 0.16)
+            return lerp_pose(p_reach, p_plant, u)
+        if t < 0.62:
+            # Linear/crisp power drive keeps ground speed believable
+            u = (t - 0.40) / 0.22
+            pose = lerp_pose(p_plant, p_drive, u)
+            # Keep ball of foot kissing concrete cleanly across the drive
+            rx, ry, rz = pose["foot_R"]
+            pose["foot_R"] = (rx, ry, max(0.068, rz - 0.006 * math.sin(u * math.pi)))
+            return pose
+        if t < 0.78:
+            u = smooth((t - 0.62) / 0.16)
+            return lerp_pose(p_drive, p_kick, u)
+        u = smooth((t - 0.78) / 0.22)
+        pose = lerp_pose(p_kick, p_cruise, u)
+        # Keep right foot arcing cleanly above tail/deck on return
+        rx, ry, rz = pose["foot_R"]
+        pose["foot_R"] = (rx, ry, rz + 0.045 * math.sin(u * math.pi))
+        return pose
 
     def pose_carve_l(t):
         s = math.sin(t * math.pi)
@@ -664,8 +813,8 @@ def build_skate_animations(arm_obj):
                 0.0,
             ),
             "arms_follow_chest": False,
-            "foot_L": (0.205, -0.005, 0.125),
-            "foot_R": (-0.215, 0.008, 0.125),
+            "foot_L": (FOOT_NOSE[0], FOOT_NOSE[1] - 0.004, 0.125),
+            "foot_R": (FOOT_TAIL[0], FOOT_TAIL[1] + 0.004, 0.125),
             "pole_L": (0.42, -0.95, 0.22),
             "pole_R": (0.10, -0.95, 0.22),
             "foot_yaw_L": 28.0,
@@ -688,6 +837,17 @@ def build_skate_animations(arm_obj):
         lift = 0.25 * (math.sin(u * math.pi) ** 0.72) if 0.0 < u < 1.0 else 0.0
         return pitch, lift
 
+    def indy_grab_board_curve(t):
+        """Shared Indy Grab board pitch (+nose up), roll (+toeside up), & lift matching JS indyGrabBoardCurve(u)."""
+        u = max(0.0, min(1.0, t))
+        if u < 0.22:
+            tuck = smooth(u / 0.22)
+        elif u <= 0.74:
+            tuck = 1.0
+        else:
+            tuck = 1.0 - smooth((u - 0.74) / 0.26)
+        return 0.16 * tuck, 0.14 * tuck, 0.30 * tuck
+
     def pose_ollie(t):
         # Reference slow-mo Ollie (https://www.youtube.com/shorts/gK3c2ypeMRs):
         # Fast tail snap (+41 deg) with asymmetric legs -> symmetric high-tucked leveled apex -> smooth touchdown
@@ -705,7 +865,7 @@ def build_skate_animations(arm_obj):
         # Front foot slides forward into nose pocket during pop and stays there until touchdown
         slide = smooth(t / 0.20) * (1.0 - smooth((t - 0.80) / 0.20))
         fl_x = lerp(0.165, 0.245, slide)
-        fr_x = -0.215
+        fr_x = FOOT_TAIL[0]
 
         # Hip rise matches explosive pop into compact tucked apex
         if t < 0.16:
@@ -744,8 +904,8 @@ def build_skate_animations(arm_obj):
                 0.0,
             ),
             "arms_follow_chest": False,
-            "foot_L": (fl_x, 0.006, max(0.115, fl_z)),
-            "foot_R": (fr_x, 0.004, max(0.115, fr_z)),
+            "foot_L": (fl_x, FOOT_NOSE[1], max(0.115, fl_z)),
+            "foot_R": (fr_x, FOOT_TAIL[1], max(0.115, fr_z)),
             "pole_L": (0.46, -0.94, 0.28 + 0.16 * tuck),
             "pole_R": (-0.42, -0.94, 0.26 + 0.16 * tuck),
             "foot_pitch_L": foot_pitch_l,
@@ -767,8 +927,8 @@ def build_skate_animations(arm_obj):
             "arm_L": ((0.78, -0.06, 0.12 + 0.35 * arc), (0.86, -0.18, 0.32 * arc), (0.82, -0.12, 0.26 * arc), 0.0),
             "arm_R": ((-0.78, 0.08, 0.12 + 0.35 * arc), (-0.86, -0.10, 0.32 * arc), (-0.80, -0.06, 0.26 * arc), 0.0),
             "arms_follow_chest": True,
-            "foot_L": (0.24, -0.02, 0.16 + 0.30 * arc),
-            "foot_R": (-0.23, 0.02, 0.16 + 0.28 * arc),
+            "foot_L": (0.24, 0.04, 0.16 + 0.30 * arc),
+            "foot_R": (-0.23, 0.08, 0.16 + 0.28 * arc),
             "pole_L": (0.46, -0.92, 0.32),
             "pole_R": (-0.46, -0.92, 0.32),
             "foot_pitch_L": -22.0 * arc,
@@ -777,23 +937,110 @@ def build_skate_animations(arm_obj):
         }
 
     def pose_grab(t):
-        # Compact tuck with right hand grabbing front deck rail (Indy / Melon)
-        arc = smooth(min(1.0, t / 0.25)) * smooth(min(1.0, (1.0 - t) / 0.25))
+        # Regular-stance Indy Grab (modeled on @alexmauershreds reference, mirrored goofy -> regular):
+        #   - Compact knee-to-chest tuck + deep forward torso fold
+        #   - Both feet stay glued to deck top using exact indy_grab_board_curve(t)
+        #   - Back hand (Hand.R) drops between/in front of knees via 2-bone IK to grip toeside rail
+        #   - Front arm (Hand.L) bent ~90 deg for counterbalance
+        def lerp3(a, b, k):
+            return (
+                a[0] + (b[0] - a[0]) * k,
+                a[1] + (b[1] - a[1]) * k,
+                a[2] + (b[2] - a[2]) * k,
+            )
+
+        u = max(0.0, min(1.0, t))
+        if u < 0.22:
+            tuck = smooth(u / 0.22)
+        elif u <= 0.74:
+            tuck = 1.0
+        else:
+            tuck = 1.0 - smooth((u - 0.74) / 0.26)
+
+        pitch_x, roll_z, lift_y = indy_grab_board_curve(u)
+        cos_p, sin_p = math.cos(pitch_x), math.sin(pitch_x)
+        cos_r, sin_r = math.cos(roll_z), math.sin(roll_z)
+
+        # Feet locked tightly to griptape accounting for lift, pitch (+nose up), roll (+toeside up)
+        fl_x = FOOT_NOSE[0] * cos_p
+        fl_y = FOOT_NOSE[1] * cos_r
+        fl_z = 0.125 + lift_y + FOOT_NOSE[0] * sin_p - FOOT_NOSE[1] * sin_r
+
+        fr_x = FOOT_TAIL[0] * cos_p
+        fr_y = FOOT_TAIL[1] * cos_r
+        fr_z = 0.125 + lift_y + FOOT_TAIL[0] * sin_p - FOOT_TAIL[1] * sin_r
+
+        hips_loc = (-0.015 * tuck, 0.135 * tuck, -0.055 - 0.085 * tuck)
+        hips_rot = (8.0 + 18.0 * tuck, -4.0 * tuck, -4.0 + 10.0 * tuck)
+        spine_rot = (6.0 + 16.0 * tuck, -2.0 * tuck, 10.0)
+        chest_rot = (4.0 + 14.0 * tuck, -2.0 * tuck, 14.0)
+        neck_rot = (-2.0 + 6.0 * tuck, 0.0, 14.0)
+        head_rot = (4.0 + 18.0 * tuck, 0.0, 22.0)
+
+        # Exact FK chain for UpperArm.R head matching bc.apply_pose()
+        hips_wrot = bc.euler_mat(*hips_rot)
+        spine_wrot = hips_wrot @ bc.euler_mat(*spine_rot)
+        chest_wrot = spine_wrot @ bc.euler_mat(*chest_rot)
+
+        hips_rest_h = rest_heads["Hips"]
+        spine_rest_h = rest_heads["Spine"]
+        chest_rest_h = rest_heads["Chest"]
+        ua_r_rest_h = rest_heads["UpperArm.R"]
+
+        hips_w = hips_rest_h + Vector(hips_loc)
+        spine_w = hips_w + hips_wrot @ (spine_rest_h - hips_rest_h)
+        chest_w = spine_w + spine_wrot @ (chest_rest_h - spine_rest_h)
+        shoulder_world = chest_w + chest_wrot @ (ua_r_rest_h - chest_rest_h)
+
+        # Toeside rail target between the feet in armature space
+        rail_x = 0.01
+        rail_y = -0.105 * cos_r - 0.010
+        rail_z = (0.092 - 0.080) + lift_y + 0.105 * sin_r
+
+        grab_wrist = Vector((rail_x, rail_y - 0.028, rail_z + 0.092))
+        open_wrist = Vector((-0.44, -0.22, 0.90))
+        grab_k = smooth(min(1.0, u / 0.24)) * (1.0 - smooth((u - 0.72) / 0.24))
+        wrist_target = open_wrist.lerp(grab_wrist, grab_k)
+
+        l_ua_r = (rest_tails["UpperArm.R"] - rest_heads["UpperArm.R"]).length
+        l_fa_r = (rest_tails["ForeArm.R"] - rest_heads["ForeArm.R"]).length
+        elbow_pos = bc.solve_leg_ik(
+            shoulder_world,
+            wrist_target,
+            Vector((-0.35, -0.75, 0.25)),
+            l_ua_r,
+            l_fa_r,
+        )
+
+        upper_r = (elbow_pos - shoulder_world).normalized()
+        fore_r = (wrist_target - elbow_pos).normalized()
+        grab_hand_dir = (Vector((rail_x, rail_y + 0.012, rail_z + 0.002)) - wrist_target).normalized()
+        open_hand_dir = fore_r.copy()
+        hand_r = open_hand_dir.lerp(grab_hand_dir, grab_k).normalized()
+
+        # Front counterbalance arm (Arm.L): bent ~90 deg forward-out beside left knee
+        arm_l_upper = lerp3((0.76, -0.12, -0.58), (0.58, -0.28, -0.76), tuck)
+        arm_l_fore = lerp3((0.86, -0.18, -0.10), (0.38, -0.58, -0.72), tuck)
+        arm_l_hand = lerp3((0.82, -0.14, -0.05), (0.30, -0.62, -0.72), tuck)
+
         return {
-            "hips_loc": (0.0, -0.04, -0.08 - 0.06 * arc),
-            "hips_rot": (20.0 + 10.0 * arc, -10.0 * arc, -6.0),
-            "spine_rot": (14.0 + 10.0 * arc, 0.0, 10.0),
-            "chest_rot": (12.0 + 8.0 * arc, 0.0, 14.0),
-            "neck_rot": (-10.0, 0.0, 16.0),
-            "head_rot": (-14.0, 0.0, 32.0),
-            "arm_L": ((0.76, -0.05, 0.35 * arc - 0.2), (0.85, -0.18, 0.55 * arc), (0.80, -0.12, 0.45 * arc), 0.0),
-            "arm_R": ((-0.15, -0.58, -0.78), (0.12, -0.68, -0.72), (0.16, -0.62, -0.76), -18.0),
-            "arms_follow_chest": True,
-            "foot_L": (0.20, -0.02, 0.16 + 0.28 * arc),
-            "foot_R": (-0.20, 0.02, 0.16 + 0.26 * arc),
-            "pole_L": (0.45, -0.95, 0.36),
-            "pole_R": (-0.42, -0.95, 0.36),
+            "hips_loc": hips_loc,
+            "hips_rot": hips_rot,
+            "spine_rot": spine_rot,
+            "chest_rot": chest_rot,
+            "neck_rot": neck_rot,
+            "head_rot": head_rot,
+            "arm_L": (arm_l_upper, arm_l_fore, arm_l_hand, 0.0),
+            "arm_R": (tuple(upper_r), tuple(fore_r), tuple(hand_r), -14.0 * grab_k),
+            "arms_follow_chest": False,
+            "foot_L": (fl_x, fl_y, fl_z),
+            "foot_R": (fr_x, fr_y, fr_z),
+            "pole_L": (0.58, -0.92, 0.26),
+            "pole_R": (-0.54, -0.92, 0.26),
+            "foot_pitch_L": -math.degrees(roll_z),
+            "foot_pitch_R": -math.degrees(roll_z),
             "foot_yaw_L": 18.0,
+            "foot_yaw_R": -8.0,
         }
 
     def pose_spin(t):
@@ -808,8 +1055,8 @@ def build_skate_animations(arm_obj):
             "arm_L": ((0.38, -0.64, -0.45), (0.12, -0.82, 0.18), (0.06, -0.76, 0.22), 0.0),
             "arm_R": ((-0.38, -0.64, -0.45), (-0.12, -0.82, 0.18), (-0.06, -0.76, 0.22), 0.0),
             "arms_follow_chest": True,
-            "foot_L": (0.21, 0.0, 0.15 + 0.20 * arc),
-            "foot_R": (-0.21, 0.0, 0.15 + 0.20 * arc),
+            "foot_L": (0.21, 0.06, 0.15 + 0.20 * arc),
+            "foot_R": (-0.21, 0.06, 0.15 + 0.20 * arc),
             "pole_L": POLE_L,
             "pole_R": POLE_R,
             "foot_yaw_L": 18.0,
@@ -828,8 +1075,8 @@ def build_skate_animations(arm_obj):
             "arm_L": ((0.95, -0.10, 0.24 * arc - 0.1), (0.98, -0.06, 0.18 * arc), (0.98, -0.04, 0.16 * arc), 0.0),
             "arm_R": ((-0.95, -0.10, 0.24 * arc - 0.1), (-0.98, -0.06, 0.18 * arc), (-0.98, -0.04, 0.16 * arc), 0.0),
             "arms_follow_chest": True,
-            "foot_L": (0.22 + 0.14 * arc, -0.04, 0.15 + 0.22 * arc),
-            "foot_R": (-0.22 - 0.14 * arc, 0.04, 0.15 + 0.22 * arc),
+            "foot_L": (0.22 + 0.14 * arc, 0.02, 0.15 + 0.22 * arc),
+            "foot_R": (-0.22 - 0.14 * arc, 0.10, 0.15 + 0.22 * arc),
             "pole_L": POLE_L,
             "pole_R": POLE_R,
         }
@@ -885,39 +1132,291 @@ def build_skate_animations(arm_obj):
         }
 
     def pose_victory(t):
+        # Standing on asphalt facing camera: Hand.L holds caught board at left side,
+        # Hand.R raised triumphantly pumping/waving with happy bounce!
         a = t * 2.0 * math.pi
         bounce = abs(math.sin(a * 2.0))
         wave = math.sin(a * 2.0)
         return {
-            "hips_loc": (0.02 * wave, 0.0, -0.02 + 0.035 * bounce),
-            "hips_rot": (0.0, 3.0 * wave, 0.0),
-            "spine_rot": (-4.0 * bounce, 0.0, 4.0),
-            "chest_rot": (-6.0 * bounce, -2.0 * wave, 6.0),
-            "neck_rot": (0.0, 0.0, 6.0),
-            "head_rot": (-8.0 + 4.0 * bounce, 4.0 * wave, 12.0),
-            "arm_L": ((0.48, -0.10, 0.86), (0.34 + 0.10 * wave, -0.06, 0.94), (0.28, -0.04, 0.96), 0.0),
-            "arm_R": ((-0.48, -0.10, 0.86), (-0.34 - 0.10 * wave, -0.06, 0.94), (-0.28, -0.04, 0.96), 0.0),
-            "arms_follow_chest": True,
-            "foot_L": (0.18, 0.01, 0.125),
-            "foot_R": (-0.18, 0.01, 0.125),
-            "pole_L": POLE_L,
-            "pole_R": POLE_R,
+            "hips_loc": (0.015 * wave, 0.0, -0.025 + 0.028 * bounce),
+            "hips_rot": (0.0, 2.5 * wave, -2.0),
+            "spine_rot": (-2.0 * bounce, -1.5 * wave, 2.0),
+            "chest_rot": (-3.0 * bounce, -2.0 * wave, 3.0),
+            "neck_rot": (0.0, 1.5 * wave, 0.0),
+            "head_rot": (-5.0 + 3.0 * bounce, 3.0 * wave, 4.0 * math.sin(a)),
+            "shoulder_lift_R": 22.0,
+            "arm_L": (
+                (0.28, -0.10, -0.95),
+                (0.22, -0.34, -0.91),
+                (0.16, -0.32, -0.93),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.74, -0.18, 0.64),
+                (-0.24 + 0.18 * wave, -0.12, 0.96),
+                (-0.22 + 0.22 * wave, -0.10, 0.96),
+                38.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.16, -0.02, 0.125),
+            "foot_R": (-0.16, 0.02, 0.125),
+            "pole_L": (0.28, -0.95, 0.08),
+            "pole_R": (-0.28, -0.95, 0.08),
+            "foot_yaw_L": 0.0,
+            "foot_yaw_R": 0.0,
         }
+
+    def pose_powerslide(t):
+        # 4-phase finish sequence (66 frames / 2.20s at 30fps):
+        #   0.00..0.42: hard 90-deg frontside powerslide crouch braking facing camera
+        #   0.42..0.56: rise as front foot (foot_L) steps off onto ground, foot_R shifts onto tail
+        #   0.56..0.78: crisp tail stomp kick-up, Hand.L reaches down to catch popping board nose
+        #   0.78..1.00: smooth blend into pose_victory(0.0) holding board in Hand.L
+        def lerp(a, b, k):
+            return a + (b - a) * k
+
+        def lerp3(a, b, k):
+            return (lerp(a[0], b[0], k), lerp(a[1], b[1], k), lerp(a[2], b[2], k))
+
+        def lerp_arm(a0, a1, k):
+            return (
+                lerp3(a0[0], a1[0], k),
+                lerp3(a0[1], a1[1], k),
+                lerp3(a0[2], a1[2], k),
+                lerp(a0[3], a1[3], k),
+            )
+
+        def lerp_pose(p0, p1, k):
+            out = {}
+            for key in p0:
+                v0 = p0[key]
+                v1 = p1.get(key, 0.0 if isinstance(v0, (int, float)) else v0)
+                if isinstance(v0, bool):
+                    out[key] = v1 if k >= 0.5 else v0
+                elif isinstance(v0, (int, float)):
+                    out[key] = lerp(v0, v1, k)
+                elif len(v0) == 4 and isinstance(v0[0], tuple):
+                    out[key] = lerp_arm(v0, v1, k)
+                else:
+                    out[key] = lerp3(v0, v1, k)
+            return out
+
+        def model_y_at(u):
+            return 0.080 * (1.0 - smooth((u - 0.42) / 0.26))
+
+        def ground_z_at(u):
+            return 0.125 - model_y_at(u)
+
+        def deck_z_at(u):
+            return 0.125 + (0.080 - model_y_at(u))
+
+        cruise0 = pose_cruise(0.0)
+        c_hips_wrot = bc.euler_mat(*cruise0["hips_rot"])
+        c_spine_wrot = c_hips_wrot @ bc.euler_mat(*cruise0["spine_rot"])
+        c_chest_wrot = c_spine_wrot @ bc.euler_mat(*cruise0["chest_rot"])
+        c_arm_L_w = (
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][0])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][1])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_L"][2])),
+            cruise0["arm_L"][3],
+        )
+        c_arm_R_w = (
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][0])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][1])),
+            tuple(c_chest_wrot @ Vector(cruise0["arm_R"][2])),
+            cruise0["arm_R"][3],
+        )
+
+        p_cruise = {
+            **cruise0,
+            "arm_L": c_arm_L_w,
+            "arm_R": c_arm_R_w,
+            "arms_follow_chest": False,
+            "shoulder_lift_R": 0.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 0.0,
+            "foot_yaw_R": -8.0,
+        }
+
+        p_slide = {
+            "hips_loc": (-0.04, -0.07, -0.24),
+            "hips_rot": (14.0, 6.0, 0.0),
+            "spine_rot": (10.0, -4.0, 4.0),
+            "chest_rot": (6.0, -2.0, 4.0),
+            "neck_rot": (-6.0, 0.0, 0.0),
+            "head_rot": (-6.0, 0.0, 0.0),
+            "shoulder_lift_R": 0.0,
+            "arm_L": (
+                (0.86, -0.18, -0.32),
+                (0.94, -0.12, -0.08),
+                (0.92, -0.10, -0.04),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.88, -0.14, -0.28),
+                (-0.95, -0.10, -0.06),
+                (-0.92, -0.08, -0.02),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": FOOT_NOSE,
+            "foot_R": FOOT_TAIL,
+            "pole_L": (0.42, -0.95, 0.20),
+            "pole_R": (-0.38, -0.95, 0.20),
+            "foot_yaw_L": 14.0,
+            "foot_yaw_R": -10.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 0.0,
+        }
+
+        p_step = {
+            "hips_loc": (0.04, -0.03, -0.08),
+            "hips_rot": (6.0, -4.0, 0.0),
+            "spine_rot": (6.0, 2.0, 2.0),
+            "chest_rot": (4.0, 2.0, 2.0),
+            "neck_rot": (-3.0, 0.0, 0.0),
+            "head_rot": (-2.0, 0.0, 0.0),
+            "shoulder_lift_R": 0.0,
+            "arm_L": (
+                (0.46, -0.24, -0.84),
+                (0.38, -0.34, -0.86),
+                (0.32, -0.30, -0.89),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.56, -0.14, -0.80),
+                (-0.62, -0.12, -0.76),
+                (-0.58, -0.10, -0.78),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.22, -0.05, ground_z_at(0.56)),
+            "foot_R": (-0.33, 0.06, deck_z_at(0.56)),
+            "pole_L": (0.30, -0.95, 0.14),
+            "pole_R": (-0.34, -0.95, 0.14),
+            "foot_yaw_L": 8.0,
+            "foot_yaw_R": -8.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 0.0,
+        }
+
+        p_stomp = {
+            "hips_loc": (0.02, -0.02, -0.10),
+            "hips_rot": (12.0, -6.0, 2.0),
+            "spine_rot": (10.0, -4.0, 2.0),
+            "chest_rot": (8.0, -2.0, 2.0),
+            "neck_rot": (-6.0, 0.0, 0.0),
+            "head_rot": (6.0, 0.0, 0.0),
+            "shoulder_lift_R": 0.0,
+            "arm_L": (
+                (0.32, -0.34, -0.88),
+                (0.26, -0.44, -0.86),
+                (0.20, -0.40, -0.89),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.62, -0.12, -0.76),
+                (-0.68, -0.10, -0.72),
+                (-0.64, -0.08, -0.74),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.20, -0.04, ground_z_at(0.64)),
+            "foot_R": (-0.30, 0.06, ground_z_at(0.64) + 0.015),
+            "pole_L": (0.30, -0.95, 0.16),
+            "pole_R": (-0.32, -0.95, 0.16),
+            "foot_yaw_L": 4.0,
+            "foot_yaw_R": -4.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 24.0,
+        }
+
+        p_caught = {
+            "hips_loc": (0.01, -0.01, -0.045),
+            "hips_rot": (4.0, -2.0, 0.0),
+            "spine_rot": (4.0, 0.0, 2.0),
+            "chest_rot": (2.0, 0.0, 2.0),
+            "neck_rot": (-2.0, 0.0, 0.0),
+            "head_rot": (-2.0, 0.0, 0.0),
+            "shoulder_lift_R": 4.0,
+            "arm_L": (
+                (0.28, -0.26, -0.92),
+                (0.24, -0.42, -0.87),
+                (0.18, -0.38, -0.90),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.52, -0.16, -0.82),
+                (-0.58, -0.16, -0.78),
+                (-0.54, -0.14, -0.80),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": (0.16, -0.02, 0.125),
+            "foot_R": (-0.16, 0.02, 0.125),
+            "pole_L": (0.28, -0.95, 0.08),
+            "pole_R": (-0.28, -0.95, 0.08),
+            "foot_yaw_L": 0.0,
+            "foot_yaw_R": 0.0,
+            "foot_pitch_L": 0.0,
+            "foot_pitch_R": 0.0,
+        }
+
+        vic0 = pose_victory(0.0)
+        vic0["foot_pitch_L"] = 0.0
+        vic0["foot_pitch_R"] = 0.0
+
+        u = max(0.0, min(1.0, t))
+        if u < 0.18:
+            return lerp_pose(p_cruise, p_slide, smooth(u / 0.18))
+        if u < 0.42:
+            # Slight braking bounce hold during powerslide skid
+            s = math.sin(((u - 0.18) / 0.24) * math.pi)
+            pose = dict(p_slide)
+            hx, hy, hz = p_slide["hips_loc"]
+            pose["hips_loc"] = (hx + 0.02 * s, hy, hz - 0.015 * s)
+            return pose
+        if u < 0.56:
+            k = smooth((u - 0.42) / 0.14)
+            pose = lerp_pose(p_slide, p_step, k)
+            flx, fly, _ = pose["foot_L"]
+            pose["foot_L"] = (flx, fly, lerp(deck_z_at(u), ground_z_at(u), k) + 0.04 * math.sin(k * math.pi))
+            frx, fry, _ = pose["foot_R"]
+            pose["foot_R"] = (frx, fry, deck_z_at(u))
+            return pose
+        if u < 0.64:
+            k = smooth((u - 0.56) / 0.08)
+            pose = lerp_pose(p_step, p_stomp, k)
+            flx, fly, _ = pose["foot_L"]
+            pose["foot_L"] = (flx, fly, ground_z_at(u))
+            frx, fry, _ = pose["foot_R"]
+            pose["foot_R"] = (frx, fry, lerp(deck_z_at(u), ground_z_at(u) + 0.015, k))
+            return pose
+        if u < 0.78:
+            k = smooth((u - 0.64) / 0.14)
+            pose = lerp_pose(p_stomp, p_caught, k)
+            flx, fly, _ = pose["foot_L"]
+            pose["foot_L"] = (flx, fly, lerp(ground_z_at(u), 0.125, k))
+            frx, fry, _ = pose["foot_R"]
+            pose["foot_R"] = (frx, fry, lerp(ground_z_at(u) + 0.015, 0.125, k) + 0.06 * math.sin(k * math.pi))
+            return pose
+        return lerp_pose(p_caught, vic0, smooth((u - 0.78) / 0.22))
 
     make_action("StartIdle", 48, pose_start_idle)
     make_action("SkateThrowDown", 50, pose_throw_down, step=2)
     make_action("SkateCruise", 36, pose_cruise)
-    make_action("SkatePush", 24, pose_push, step=2)
+    make_action("SkatePush", 30, pose_push, step=2)
     make_action("SkateCarveL", 24, pose_carve_l)
     make_action("SkateCarveR", 24, pose_carve_r)
     make_action("SkateCrouch", 20, pose_crouch, step=2)
     make_action("TrickOllie", 26, pose_ollie, step=2)
     make_action("TrickFlip", 28, pose_flip)
-    make_action("TrickGrab", 28, pose_grab)
+    make_action("TrickGrab", 28, pose_grab, step=2)
     make_action("TrickSpin", 30, pose_spin)
     make_action("TrickSpecial", 34, pose_special)
     make_action("SkateLand", 16, pose_land, step=2)
     make_action("SkateBail", 28, pose_bail)
+    make_action("SkatePowerslide", 66, pose_powerslide, step=2)
     make_action("SkateVictory", 48, pose_victory)
 
     return actions
@@ -1360,20 +1859,40 @@ def render_contact_sheet(board_root, collectibles, arm_obj, winter_mesh, actions
             except OSError:
                 pass
 
-        # 4-tile verification sheet for fixed SkatePush (left foot centered, right foot forward)
-        pu_tmp = []
-        pu_tiles = [
-            ("pu_reach", 7, (-2.35, -0.55, 0.88)),
-            ("pu_plant_rear", 12, (0.55, 2.55, 1.28)),
-            ("pu_pushoff", 16, (-2.35, -0.55, 0.88)),
-            ("pu_recover", 21, (0.55, 2.55, 1.28)),
-        ]
+        # 8-frame toeside profile contact sheet for SkatePush (4x2, Skate IQ study)
+        pu_cs_tmp = []
+        pu_cs_frames = [1, 5, 9, 13, 17, 20, 23, 30]
         act_pu, _ = actions["SkatePush"]
         arm_obj.animation_data.action = act_pu
         board_root.rotation_euler = Euler((0.0, 0.0, math.pi), "XYZ")
         board_root.location = Vector((0.0, 0.0, 0.0))
         arm_obj.rotation_euler = Euler((0.0, 0.0, -math.pi * 0.5), "XYZ")
         arm_obj.location = Vector((0.0, 0.0, 0.080))
+        for frame in pu_cs_frames:
+            scene.frame_set(frame)
+            bpy.context.view_layer.update()
+            bc.point_camera(cam_obj, (-3.35, -0.20, 0.90), (0.0, -0.05, 0.78))
+            p_cs = os.path.join(RENDER_DIR, f"_tmp_pu_cs_{frame:02d}.png")
+            scene.render.filepath = p_cs
+            bpy.ops.render.render(write_still=True)
+            pu_cs_tmp.append(p_cs)
+        pu_cs_sheet = os.path.join(RENDER_DIR, "push_contact_sheet.png")
+        bc.make_contact_sheet(pu_cs_tmp, cols=4, rows=2, out_path=pu_cs_sheet)
+        print("[render] Saved:", pu_cs_sheet)
+        for p in pu_cs_tmp:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+        # 4-tile verification sheet for fixed SkatePush (toeside + rear-chase angles)
+        pu_tmp = []
+        pu_tiles = [
+            ("pu_reach", 7, (-3.10, -0.55, 0.92)),
+            ("pu_plant_rear", 12, (0.55, 2.75, 1.32)),
+            ("pu_drive", 19, (-3.10, -0.55, 0.92)),
+            ("pu_kick_rear", 23, (0.55, 2.75, 1.32)),
+        ]
         for label, frame, cam_loc in pu_tiles:
             scene.frame_set(frame)
             bpy.context.view_layer.update()
@@ -1386,6 +1905,153 @@ def render_contact_sheet(board_root, collectibles, arm_obj, winter_mesh, actions
         bc.make_contact_sheet(pu_tmp, cols=2, rows=2, out_path=pu_sheet)
         print("[render] Saved:", pu_sheet)
         for p in pu_tmp:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+        # 8-tile verification sheet for TrickGrab (Indy Grab lock & rail contact)
+        def sample_indy_curve(u):
+            u = max(0.0, min(1.0, u))
+            if u < 0.22:
+                t2 = u / 0.22
+                tuck = t2 * t2 * (3.0 - 2.0 * t2)
+            elif u <= 0.74:
+                tuck = 1.0
+            else:
+                t2 = (u - 0.74) / 0.26
+                tuck = 1.0 - t2 * t2 * (3.0 - 2.0 * t2)
+            return 0.16 * tuck, 0.14 * tuck, 0.30 * tuck
+
+        ig_tmp = []
+        ig_tiles = [
+            ("ig_f01", 1, (-3.25, -0.15, 0.96), (0.0, 0.0, 0.80)),
+            ("ig_f06", 6, (-3.25, -0.15, 0.96), (0.0, 0.0, 0.80)),
+            ("ig_f14", 14, (-3.25, -0.15, 0.96), (0.0, 0.0, 0.80)),
+            ("ig_f28", 28, (-3.25, -0.15, 0.96), (0.0, 0.0, 0.80)),
+            ("ig_close", 14, (-1.45, -0.55, 0.68), (0.0, 0.0, 0.50)),
+            ("ig_front3q", 14, (-1.55, -2.10, 0.92), (0.0, 0.0, 0.72)),
+            ("ig_rear", 14, (0.55, 2.55, 1.32), (0.0, 0.0, 0.78)),
+            ("ig_rel", 24, (-3.25, -0.15, 0.96), (0.0, 0.0, 0.80)),
+        ]
+        act_ig, _ = actions["TrickGrab"]
+        arm_obj.animation_data.action = act_ig
+        arm_obj.rotation_euler = Euler((0.0, 0.0, -math.pi * 0.5), "XYZ")
+        arm_obj.location = Vector((0.0, 0.0, 0.080))
+        for label, frame, cam_loc, tgt in ig_tiles:
+            scene.frame_set(frame)
+            pitch_x, roll_z, lift_y = sample_indy_curve((frame - 1) / 27.0)
+            board_root.rotation_euler = Euler((pitch_x, -roll_z, math.pi), "XYZ")
+            board_root.location = Vector((0.0, 0.0, lift_y))
+            bpy.context.view_layer.update()
+            bc.point_camera(cam_obj, cam_loc, tgt)
+            p_ig = os.path.join(RENDER_DIR, f"_tmp_{label}.png")
+            scene.render.filepath = p_ig
+            bpy.ops.render.render(write_still=True)
+            ig_tmp.append(p_ig)
+        ig_sheet = os.path.join(RENDER_DIR, "indy_grab_verify.png")
+        bc.make_contact_sheet(ig_tmp, cols=4, rows=2, out_path=ig_sheet)
+        print("[render] Saved:", ig_sheet)
+        for p in ig_tmp:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+        # 8-tile verification sheet for SkatePowerslide -> catch -> SkateVictory
+        def _smooth01(v):
+            c = max(0.0, min(1.0, v))
+            return c * c * (3.0 - 2.0 * c)
+
+        ps_tmp = []
+        ps_tiles = [
+            ("ps_f01", "SkatePowerslide", 1),
+            ("ps_f14", "SkatePowerslide", 14),
+            ("ps_f28", "SkatePowerslide", 28),
+            ("ps_f36", "SkatePowerslide", 36),
+            ("ps_f42", "SkatePowerslide", 42),
+            ("ps_f48", "SkatePowerslide", 48),
+            ("ps_f58", "SkatePowerslide", 58),
+            ("ps_vic", "SkateVictory", 12),
+        ]
+        for label, act_name, frame in ps_tiles:
+            act_ps, n_ps = actions[act_name]
+            arm_obj.animation_data.action = act_ps
+            scene.frame_set(frame)
+            if act_name == "SkateVictory":
+                turn_k = 1.0
+                model_y = 0.0
+                u_val = 1.0
+            else:
+                u_val = (frame - 1) / float(max(1, n_ps - 1))
+                turn_k = _smooth01(u_val / 0.24)
+                model_y = 0.080 * (1.0 - _smooth01((u_val - 0.42) / 0.26))
+
+            arm_obj.rotation_euler = Euler((0.0, 0.0, -math.pi * 0.5 * (1.0 - turn_k)), "XYZ")
+            arm_obj.location = Vector((0.0, 0.0, model_y))
+            bpy.context.view_layer.update()
+
+            hold_rot = Euler((math.pi * 0.5, 0.0, math.pi), "XYZ").to_quaternion()
+            flat_rot = Euler((0.0, 0.0, math.pi + math.pi * 0.5 * turn_k), "XYZ").to_quaternion()
+            hand_l = arm_obj.pose.bones.get("Hand.L")
+            grip_w = (arm_obj.matrix_world @ hand_l.tail) if hand_l else Vector((0.36, -0.08, 0.80))
+            truck_off = Vector((0.0, 0.215, -0.036))
+            truck_off.rotate(hold_rot)
+            hold_loc = grip_w - truck_off
+
+            if u_val < 0.55:
+                board_root.rotation_mode = "QUATERNION"
+                board_root.rotation_quaternion = flat_rot
+                board_root.location = Vector((0.0, 0.0, 0.0))
+            elif u_val < 0.72:
+                k_pop = _smooth01((u_val - 0.55) / 0.17)
+                board_root.rotation_mode = "QUATERNION"
+                board_root.rotation_quaternion = flat_rot.slerp(hold_rot, k_pop)
+                board_root.location = Vector((0.0, 0.0, 0.0)).lerp(hold_loc, k_pop)
+            else:
+                board_root.rotation_mode = "QUATERNION"
+                board_root.rotation_quaternion = hold_rot
+                board_root.location = hold_loc
+
+            bpy.context.view_layer.update()
+            bc.point_camera(cam_obj, (0.25, -3.55, 1.48), (0.0, 0.0, 0.88))
+            p_ps = os.path.join(RENDER_DIR, f"_tmp_{label}.png")
+            scene.render.filepath = p_ps
+            bpy.ops.render.render(write_still=True)
+            ps_tmp.append(p_ps)
+        board_root.rotation_mode = "XYZ"
+        ps_sheet = os.path.join(RENDER_DIR, "powerslide_verify.png")
+        bc.make_contact_sheet(ps_tmp, cols=4, rows=2, out_path=ps_sheet)
+        print("[render] Saved:", ps_sheet)
+        for p in ps_tmp:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+        # 2-tile verification sheet for SkateCruise stance (rear chase + elevated toeside 3/4)
+        cr_tmp = []
+        act_cr, _ = actions["SkateCruise"]
+        arm_obj.animation_data.action = act_cr
+        board_root.rotation_euler = Euler((0.0, 0.0, math.pi), "XYZ")
+        board_root.location = Vector((0.0, 0.0, 0.0))
+        arm_obj.rotation_euler = Euler((0.0, 0.0, -math.pi * 0.5), "XYZ")
+        arm_obj.location = Vector((0.0, 0.0, 0.080))
+        scene.frame_set(1)
+        bpy.context.view_layer.update()
+        for label, cam_loc, tgt in [
+            ("cr_rear", (0.0, -2.35, 1.15), (0.0, 0.0, 0.25)),
+            ("cr_3q", (-1.55, -0.85, 0.78), (0.0, 0.0, 0.16)),
+        ]:
+            bc.point_camera(cam_obj, cam_loc, tgt)
+            p_cr = os.path.join(RENDER_DIR, f"_tmp_{label}.png")
+            scene.render.filepath = p_cr
+            bpy.ops.render.render(write_still=True)
+            cr_tmp.append(p_cr)
+        cr_sheet = os.path.join(RENDER_DIR, "cruise_stance_verify.png")
+        bc.make_contact_sheet(cr_tmp, cols=2, rows=1, out_path=cr_sheet)
+        print("[render] Saved:", cr_sheet)
+        for p in cr_tmp:
             try:
                 os.remove(p)
             except OSError:

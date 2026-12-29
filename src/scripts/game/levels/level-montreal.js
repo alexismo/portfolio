@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createPS1Material } from "../../ps1/ps1-material.js";
 import { LANE_X } from "../entities/skater.js";
+import { createPedestrianFactory } from "./pedestrians.js";
 
 export const MONTREAL_LENGTH = 1550;
 const CHUNK_LEN = 30;
@@ -186,6 +187,7 @@ export const MONTREAL_LEVEL = {
   wordLetters: WORD_LETTERS,
   pickups: buildPickups(),
   environment: {
+    skyId: "montreal",
     skyTop: 0x3b6190,
     skyHorizon: 0xdfa372,
     fogColor: 0xdca06f,
@@ -283,30 +285,31 @@ export const MONTREAL_LEVEL = {
         }
       }
     } else if (isAct2) {
-      // Mount Royal slope & trees on right (west/SW, x = -22..+X); keep park trees light
+      // Mount Royal slope & trees on RIGHT side (+X) framing Parc Ave!
       const ridge = cloneTemplate(templateMap, "Mtl_MountRoyalRidge");
       if (ridge) {
-        ridge.position.set(-22, 0, 0);
+        ridge.position.set(22, 0, 0);
+        ridge.rotation.y = Math.PI;
         chunkGroup.add(ridge);
       }
       for (const tz of [-9, 8]) {
-        const treeL = cloneTemplate(templateMap, "Mtl_ParkTree");
-        if (treeL) {
-          treeL.position.set(-6.4, 0, tz);
-          treeL.scale.setScalar(0.95 + (index % 3) * 0.14);
-          chunkGroup.add(treeL);
+        const treeR = cloneTemplate(templateMap, "Mtl_ParkTree");
+        if (treeR) {
+          treeR.position.set(6.4, 0, tz);
+          treeR.scale.setScalar(0.95 + (index % 3) * 0.14);
+          chunkGroup.add(treeR);
         }
       }
-      const treeR = cloneTemplate(templateMap, "Mtl_ParkTree");
-      if (treeR) {
-        treeR.position.set(6.5, 0, -3);
-        treeR.scale.setScalar(1.0 + (index % 2) * 0.18);
-        chunkGroup.add(treeR);
+      const treeL = cloneTemplate(templateMap, "Mtl_ParkTree");
+      if (treeL) {
+        treeL.position.set(-6.5, 0, -3);
+        treeL.scale.setScalar(1.0 + (index % 2) * 0.18);
+        chunkGroup.add(treeL);
       }
       if (index === 25) {
         const cross = cloneTemplate(templateMap, "Mtl_MountRoyalCross");
         if (cross) {
-          cross.position.set(-28, 12, 0);
+          cross.position.set(28, 12, 0);
           chunkGroup.add(cross);
         }
       }
@@ -329,6 +332,14 @@ export const MONTREAL_LEVEL = {
         }
       }
     }
+
+    // Lively Mile End / downtown sidewalk pedestrians on straight acts
+    if (!isAct2 && sharedMats.peds && index % 2 === 0) {
+      sharedMats.peds.spawnCrowd(chunkGroup, [
+        { x: -5.4, z: -6, variant: (index * 3) % 8 },
+        { x: 5.5, z: 4, variant: (index * 5 + 2) % 8 },
+      ]);
+    }
   },
 
   buildFinishArch(templateMap) {
@@ -336,29 +347,44 @@ export const MONTREAL_LEVEL = {
   },
 
   buildDistantVista(scene, templateMap, worldUniforms) {
+    const group = new THREE.Group();
     const skyline = cloneTemplate(templateMap, "Mtl_DowntownSkyline");
-    if (!skyline) return null;
-    skyline.traverse((obj) => {
-      if (!obj.isMesh) return;
-      const src = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-      obj.material = createPS1Material(src, worldUniforms, {
-        fog: false,
-        color: 0xffffff,
+    const backSkyline = cloneTemplate(templateMap, "Mtl_BackSkyline");
+    const makeNoFog = (obj) => {
+      if (!obj) return;
+      obj.traverse((child) => {
+        if (!child.isMesh) return;
+        child.frustumCulled = false;
+        const src = Array.isArray(child.material) ? child.material[0] : child.material;
+        child.material = createPS1Material(src, worldUniforms, {
+          fog: false,
+          color: 0xffffff,
+        });
       });
-    });
-    skyline.position.set(0, -1, -135);
-    skyline.scale.setScalar(1.35);
-    scene.add(skyline);
+    };
+    if (skyline) {
+      makeNoFog(skyline);
+      skyline.scale.setScalar(1.3);
+      group.add(skyline);
+    }
+    if (backSkyline) {
+      makeNoFog(backSkyline);
+      backSkyline.position.set(0, -1, -24);
+      backSkyline.scale.setScalar(1.35);
+      group.add(backSkyline);
+    }
+    group.position.set(0, -1, -135);
+    scene.add(group);
     return {
-      mesh: skyline,
+      mesh: group,
       update: (skaterZ, trackLength) => {
         const p = Math.min(1, Math.max(0, -skaterZ / Math.max(trackLength, 1)));
         // Grows closer as player descends Parc Ave toward downtown!
-        skyline.position.z = skaterZ - (125 - p * 48);
-        skyline.position.y = -2 + p * 2.5;
+        group.position.z = skaterZ - (125 - p * 48);
+        group.position.y = -2 + p * 2.5;
       },
       dispose: () => {
-        scene.remove(skyline);
+        scene.remove(group);
       },
     };
   },
@@ -368,14 +394,17 @@ export const MONTREAL_LEVEL = {
     flankGeo.rotateX(-Math.PI / 2);
     const parkMat = createPS1Material(null, worldUniforms, { color: 0x3b5932, side: THREE.FrontSide });
     const sidewalkMat = createPS1Material(null, worldUniforms, { color: 0x565450, side: THREE.FrontSide });
+    const peds = createPedestrianFactory();
     return {
       flankGeo,
       parkMat,
       sidewalkMat,
+      peds,
       dispose: () => {
         flankGeo.dispose();
         parkMat.dispose();
         sidewalkMat.dispose();
+        peds.dispose();
       },
     };
   },
@@ -386,79 +415,135 @@ export const MONTREAL_LEVEL = {
     const localGeos = [];
     const localMats = [];
     const localTex = [];
+    const peds = createPedestrianFactory();
 
     const roadTex = createMontrealRoadTexture();
-    roadTex.repeat.set(1, 5);
+    roadTex.repeat.set(1, 11);
     localTex.push(roadTex);
     const roadMat = createPS1Material(null, worldUniforms, { map: roadTex, side: THREE.FrontSide });
     const curbMat = createPS1Material(null, worldUniforms, { color: 0x6f7480, side: THREE.FrontSide });
     const sidewalkMat = createPS1Material(null, worldUniforms, { color: 0x565450, side: THREE.FrontSide });
-    localMats.push(roadMat, curbMat, sidewalkMat);
+    const parkMat = createPS1Material(null, worldUniforms, { color: 0x3b5932, side: THREE.FrontSide });
+    localMats.push(roadMat, curbMat, sidewalkMat, parkMat);
 
-    const roadGeo = new THREE.PlaneGeometry(7.2, 48, 2, 6);
+    const roadGeo = new THREE.PlaneGeometry(7.2, 130, 2, 16);
     roadGeo.rotateX(-Math.PI / 2);
     const road = new THREE.Mesh(roadGeo, roadMat);
-    road.position.set(0, 0, -18);
+    road.position.set(0, 0, -47);
     group.add(road);
 
-    const curbGeo = new THREE.BoxGeometry(1.6, 0.24, 48, 1, 1, 6);
+    const curbGeo = new THREE.BoxGeometry(1.6, 0.24, 130, 1, 1, 16);
     const curbL = new THREE.Mesh(curbGeo, curbMat);
-    curbL.position.set(-4.4, 0.12, -18);
+    curbL.position.set(-4.4, 0.12, -47);
     const curbR = new THREE.Mesh(curbGeo, curbMat);
-    curbR.position.set(4.4, 0.12, -18);
+    curbR.position.set(4.4, 0.12, -47);
     group.add(curbL, curbR);
 
-    const flankGeo = new THREE.PlaneGeometry(24, 48, 2, 6);
+    const flankGeo = new THREE.PlaneGeometry(34, 130, 2, 14);
     flankGeo.rotateX(-Math.PI / 2);
     const flankL = new THREE.Mesh(flankGeo, sidewalkMat);
-    flankL.position.set(-17.2, 0, -18);
-    const flankR = new THREE.Mesh(flankGeo, sidewalkMat);
-    flankR.position.set(17.2, 0, -18);
+    flankL.position.set(-22.2, 0, -47);
+    const flankR = new THREE.Mesh(flankGeo, parkMat);
+    flankR.position.set(22.2, 0, -47);
     group.add(flankL, flankR);
     localGeos.push(roadGeo, curbGeo, flankGeo);
 
-    const add = (name, x, y, z, ry = 0, s = 1) => {
+    const makeNoFog = (obj) => {
+      if (!obj) return;
+      obj.traverse((child) => {
+        if (!child.isMesh) return;
+        const src = Array.isArray(child.material) ? child.material[0] : child.material;
+        const m = createPS1Material(src, worldUniforms, { fog: false, color: 0xffffff });
+        child.material = m;
+        localMats.push(m);
+      });
+    };
+
+    const add = (name, x, y, z, ry = 0, s = 1, noFog = false) => {
       const m = cloneTemplate(templateMap, name);
       if (!m) return null;
       m.position.set(x, y, z);
       m.rotation.y = ry;
       if (s !== 1) m.scale.setScalar(s);
+      if (noFog) makeNoFog(m);
       group.add(m);
       return m;
     };
 
-    // Left (Mile End brick triplexes, spiral stairs, bagel shop, orange cone)
+    // Left: Mile End brick triplexes, spiral stairs, bagel shop, orange cone, kicker
     add("Mtl_TriplexA", -7.8, 0, -10);
     add("Mtl_SpiralStairs", -4.9, 0, -10);
     add("Mtl_BagelShop", -7.8, 0, -21);
-    add("Mtl_OrangeCone", -2.3, 0, -5.8);
-    add("Mtl_RoadworkKicker", -2.0, 0, -13);
+    add("Mtl_TriplexB", -8.0, 0, -33);
+    add("Mtl_OrangeCone", -3.8, 0, -5.8);
+    add("Mtl_RoadworkKicker", 0.0, 0, -16.5);
 
-    // Right (STM bus, park trees, BIXI rack)
-    add("Mtl_StmBus", 3.1, 0, -11, -0.18);
-    add("Mtl_ParkTree", 6.8, 0, -16, 0.4, 1.15);
-    add("Mtl_ParkTree", 7.4, 0, -27, 1.2, 1.25);
-    add("Mtl_BixiRack", 5.2, 0, -6);
+    // Right: Mount Royal ridge, illuminated Cross, lush park trees, BIXI station & STM shelter
+    add("Mtl_BixiRack", 5.2, 0, -6.5);
+    add("Mtl_StmShelter", 5.4, 0, -15.5, 0);
+    add("Mtl_ParkTree", 7.4, 0, -11, 0.2, 1.15);
+    add("Mtl_ParkTree", 7.8, 0, -22, 0.9, 1.25);
+    add("Mtl_ParkTree", 9.6, 0, -32, 1.7, 1.38);
+    add("Mtl_ParkTree", 12.2, 0, -18, 2.4, 1.45);
+    add("Mtl_TriplexA", 11.4, 0, -40, Math.PI, 1.0);
+    add("Mtl_MountRoyalRidge", 22, 0, -34, Math.PI - 0.12, 1.15, true);
+    add("Mtl_MountRoyalCross", 20, 10.5, -40, Math.PI - 0.18, 1.1, true);
 
-    // Mount Royal ridge + glowing cross + fog-free downtown skyline
-    add("Mtl_MountRoyalRidge", -20, 0, -34, 0.08);
-    add("Mtl_MountRoyalCross", -20, 10, -42, 0.12);
+    // Layered downtown skyline + deep Jacques Cartier Bridge back-skyline
+    add("Mtl_DowntownSkyline", 2, -1, -72, 0, 0.95, true);
+    add("Mtl_BackSkyline", 0, -1.5, -96, 0, 1.08, true);
 
-    const skyline = add("Mtl_DowntownSkyline", 10, -1, -72, 0, 0.95);
-    if (skyline) {
-      skyline.traverse((obj) => {
-        if (!obj.isMesh) return;
-        const src = Array.isArray(obj.material) ? obj.material[0] : obj.material;
-        const m = createPS1Material(src, worldUniforms, { fog: false, color: 0xffffff });
-        obj.material = m;
-        localMats.push(m);
-      });
+    // Animated STM buses following right-hand traffic (full off-screen/fog wrap -108..+14!)
+    const movers = [];
+    const bus1 = add("Mtl_StmBus", 2.25, 0, -18, Math.PI); // right lane, receding (-Z)
+    if (bus1) movers.push({ mesh: bus1, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 18 });
+    const bus2 = add("Mtl_StmBus", 2.25, 0, -78, Math.PI); // right lane, receding (-Z)
+    if (bus2) movers.push({ mesh: bus2, minZ: -108, maxZ: 14, speed: 6.4, dir: -1, offset: 78 });
+    const busOncoming = add("Mtl_StmBus", -2.25, 0, -56, 0); // left lane, oncoming (+Z, front 40-205 visible!)
+    if (busOncoming) movers.push({ mesh: busOncoming, minZ: -108, maxZ: 14, speed: 6.2, dir: 1, offset: 52 });
+
+    // Animated BIXI cyclists riding on the RIGHT side following the flow of traffic (ry=0 faces -Z!)
+    const riderSpecs = [
+      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.5, dir: -1, offset: 6 },
+      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.1, dir: -1, offset: 36 },
+      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.7, dir: -1, offset: 68 },
+      { x: 3.55, ry: 0, minZ: -108, maxZ: 14, speed: 4.3, dir: -1, offset: 98 },
+    ];
+    for (const rs of riderSpecs) {
+      const r = add("Mtl_BixiRider", rs.x, 0, rs.minZ + rs.offset, rs.ry);
+      if (r) movers.push({ mesh: r, ...rs, sway: true });
     }
+
+    // Diverse billboard sidewalk pedestrians walking completely past camera (+10) & into fog (-88)
+    const walkers = peds.spawnCrowd(group, [
+      { x: -5.3, z: -4, minZ: -88, maxZ: 10, speed: 1.05, dir: -1, variant: 0 },
+      { x: -5.8, z: -20, minZ: -88, maxZ: 10, speed: 0.9, dir: 1, variant: 2 },
+      { x: -5.2, z: -38, minZ: -88, maxZ: 10, speed: 1.15, dir: -1, variant: 4 },
+      { x: -5.9, z: -58, minZ: -88, maxZ: 10, speed: 0.95, dir: 1, variant: 6 },
+      { x: -5.4, z: -78, minZ: -88, maxZ: 10, speed: 1.0, dir: -1, variant: 3 },
+      { x: 5.3, z: 2, minZ: -88, maxZ: 10, speed: 1.0, dir: 1, variant: 1 },
+      { x: 5.8, z: -18, minZ: -88, maxZ: 10, speed: 0.85, dir: -1, variant: 5 },
+      { x: 5.4, z: -36, minZ: -88, maxZ: 10, speed: 1.1, dir: 1, variant: 7 },
+      { x: 5.9, z: -56, minZ: -88, maxZ: 10, speed: 0.92, dir: -1, variant: 0 },
+      { x: 5.3, z: -76, minZ: -88, maxZ: 10, speed: 1.05, dir: 1, variant: 4 },
+    ]);
 
     return {
       group,
-      update: () => {},
+      update: (elapsed = 0, camera = null) => {
+        for (const m of movers) {
+          const span = m.maxZ - m.minZ;
+          const raw = (m.offset + m.dir * elapsed * m.speed) % span;
+          const wrapped = raw < 0 ? raw + span : raw;
+          m.mesh.position.z = m.minZ + wrapped;
+          if (m.sway) {
+            m.mesh.rotation.z = Math.sin(elapsed * 5.2 + m.offset) * 0.045;
+          }
+        }
+        peds.updateWalkers(walkers, elapsed, camera);
+      },
       dispose: () => {
+        peds.dispose();
         for (const g of localGeos) g.dispose();
         for (const t of localTex) t.dispose();
         for (const m of localMats) m.dispose();

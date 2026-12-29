@@ -399,7 +399,7 @@ export function createCollectibleManager({
       ) {
         collectedFlags[i] = 1;
         pickupsCollected += 1;
-        streak = Math.min(12, streak + 1);
+        streak += 1;
         streakTimer = STREAK_WINDOW_SEC;
         dummy.position.set(p.x, -100, p.z);
         dummy.scale.copy(zeroScale);

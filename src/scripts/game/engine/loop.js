@@ -6,7 +6,12 @@ const MAX_RAW_DT = 0.05;
  * (for Stage 1 / Stage 2 slow-motion kickers), brief lip hit-stops, and
  * automatic pause when the document tab is hidden.
  */
-export function createGameLoop({ onFixedUpdate, onRender, onVisibilityPause }) {
+export function createGameLoop({
+  onFrameInput,
+  onFixedUpdate,
+  onRender,
+  onVisibilityPause,
+}) {
   let rafId = 0;
   let running = false;
   let disposed = false;
@@ -39,6 +44,7 @@ export function createGameLoop({ onFixedUpdate, onRender, onVisibilityPause }) {
 
     if (lastTimeMs === 0) {
       lastTimeMs = nowMs;
+      onFrameInput?.({ rawDt: 0, elapsed });
       onRender?.({ realDt: 0, simDt: 0, timeScale, elapsed });
       return;
     }
@@ -46,6 +52,10 @@ export function createGameLoop({ onFixedUpdate, onRender, onVisibilityPause }) {
     const rawDt = Math.min(MAX_RAW_DT, Math.max(0, (nowMs - lastTimeMs) / 1000));
     lastTimeMs = nowMs;
     elapsed += rawDt;
+
+    // Poll controller/input once per animation frame so hit-stops, pause,
+    // loading/retry states, and high-refresh monitors all behave consistently.
+    onFrameInput?.({ rawDt, elapsed });
 
     // Smoothly approach target timeScale in real time
     const alpha = 1 - Math.exp(-scaleEaseRate * 3.0 * rawDt);

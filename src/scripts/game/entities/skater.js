@@ -25,7 +25,7 @@ const DECK_LENGTH = 0.84;
 const DECK_WIDTH = 0.22;
 
 // Regular stance along -Z: left foot (+X in glTF) rotates forward to -Z, chest faces +X
-const REGULAR_STANCE_YAW = Math.PI * 0.58;
+const REGULAR_STANCE_YAW = Math.PI * 0.5;
 
 function createBoardTexture() {
   const c = document.createElement("canvas");
@@ -204,12 +204,16 @@ const ONE_SHOT_CLIPS = new Set([
   "TrickSpecial",
   "SkateLand",
   "SkateBail",
+  "SkatePowerslide",
 ]);
 
 const INTRO_START_Z = 11.5;
 const INTRO_DURATION = 1.65;
 const INTRO_RELEASE_U = 0.45;
 const INTRO_LAND_U = 0.66;
+
+const FINISH_DURATION = 2.2;
+const FINISH_VICTORY_HOLD = 0.45;
 
 /**
  * Skater entity owning the Winter/Summer PS1 character model, regular-stance
@@ -229,6 +233,10 @@ export function createSkater({
   onDuck,
   onLand,
   onBoardDrop,
+  onPowerslide,
+  onFinishPop,
+  onFinishCatch,
+  onFinishComplete,
 }) {
   const root = new THREE.Group();
   root.name = "SkaterRoot";
@@ -303,6 +311,36 @@ export function createSkater({
   const _introReleaseQuat = new THREE.Quaternion();
   const _introTargetPos = new THREE.Vector3(0, 0, 0);
   const _introMidPos = new THREE.Vector3(0.08, 0.24, -0.18);
+  const _finishHoldQuat = new THREE.Quaternion()
+    .setFromRotationMatrix(
+      new THREE.Matrix4().makeBasis(
+        new THREE.Vector3(0, 0, 1),   // deck width (+X) -> +Z (away from center, Hand.L side)
+        new THREE.Vector3(-1, 0, 0),  // deck grip (+Y) -> -X (so underside/trucks face +X = camera!)
+        new THREE.Vector3(0, -1, 0)   // deck tail (+Z) -> -Y (nose held up at Hand.L)
+      )
+    )
+    .multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, 0.0, 0.12)));
+  const _finishFlatQuat = new THREE.Quaternion();
+  const _finishHoldPos = new THREE.Vector3();
+  const _finishOriginPos = new THREE.Vector3(0, 0, 0);
+
+  const applyVictoryBoardInHand = () => {
+    root.updateMatrixWorld(true);
+    if (leftHandBone) {
+      _handPos.set(0, 0.08, 0.01);
+      leftHandBone.localToWorld(_handPos);
+      bodyTilt.worldToLocal(_handPos);
+      _handPos.x += 0.018;
+      _handPos.z += 0.01;
+    } else {
+      _handPos.set(0.06, 0.78, -0.34);
+    }
+
+    board.boardPivot.quaternion.copy(_finishHoldQuat);
+    _truckOffset.set(0, 0.036, -0.215).applyQuaternion(_finishHoldQuat);
+    board.boardPivot.position.copy(_handPos).sub(_truckOffset);
+    _finishHoldPos.copy(board.boardPivot.position);
+  };
 
   const applyHoldBoardPose = () => {
     // Face the camera directly with a relaxed slight turn
@@ -410,6 +448,13 @@ export function createSkater({
   let introBoardDropped = false;
   let pendingIntroPushes = 0;
   let straightRunTimer = 0;
+  let finishMode = false;
+  let finishElapsed = 0;
+  let finishStartSpeed = 12;
+  let finishPopped = false;
+  let finishCaught = false;
+  let finishVictoryTriggered = false;
+  let finishCompleteNotified = false;
 
   // Periodic push timer while cruising
   let pushCooldown = 4.2;
@@ -521,6 +566,12 @@ export function createSkater({
     introBoardDropped = false;
     pendingIntroPushes = 0;
     straightRunTimer = 0;
+    finishMode = false;
+    finishElapsed = 0;
+    finishPopped = false;
+    finishCaught = false;
+    finishVictoryTriggered = false;
+    finishCompleteNotified = false;
     pushCooldown = 4.2;
     carveAnimTimer = 0;
     landAnimTimer = 0;
@@ -535,10 +586,12 @@ export function createSkater({
     shadow.mesh.scale.setScalar(1);
 
     if (victory) {
-      applyRideBoardPose();
-      board.boardPivot.position.set(0, 0, 0);
-      board.boardPivot.rotation.set(0, 0, 0);
+      modelRoot.position.set(0, 0, 0);
+      modelRoot.rotation.y = REGULAR_STANCE_YAW;
+      bodyTilt.rotation.set(0, -Math.PI * 0.5, 0);
       playAnim("SkateVictory", 0.2, true);
+      mixer.update(0.001);
+      applyVictoryBoardInHand();
     } else if (trackPreview) {
       playAnim("StartIdle", 0.15, true);
       mixer.update(0.001);
@@ -694,7 +747,12 @@ export function createSkater({
     );
     airTrickDuration = estRemaining * 0.94;
     speedBoostTimer = Math.max(speedBoostTimer, 1.2);
-    playAnim(trickDef.clip || "TrickFlip", 0.06, true);
+    const clipName = trickDef.clip || "TrickFlip";
+    playAnim(clipName, 0.06, true);
+    if (clipName === "TrickGrab" && currentAction?.getClip) {
+      const clipDur = currentAction.getClip().duration || 0.93;
+      currentAction.setEffectiveTimeScale(clipDur / airTrickDuration);
+    }
   };
 
   const triggerStumble = (isSideClip = false) => {
@@ -720,14 +778,55 @@ export function createSkater({
     return true;
   };
 
-  const setVictoryMode = (enabled) => {
-    victoryMode = Boolean(enabled);
-    previewMode = victoryMode;
+  const startFinishSequence = ({ groundY = 0 } = {}) => {
     activeAirTrick = null;
+    kickerPreload = false;
+    duckTimer = 0;
+    stumbleTimer = 0;
+    pendingIntroPushes = 0;
+    straightRunTimer = 0;
+    introMode = false;
+    previewMode = false;
+    victoryMode = false;
+    grounded = true;
+    vy = 0;
+    y = groundY;
+    vx = 0;
+    finishMode = true;
+    finishElapsed = 0;
+    finishStartSpeed = Math.min(14.5, Math.max(10.5, speed));
+    finishPopped = false;
+    finishCaught = false;
+    finishVictoryTriggered = false;
+    finishCompleteNotified = false;
+    applyRideBoardPose();
     board.boardPivot.position.set(0, 0, 0);
     board.boardPivot.rotation.set(0, 0, 0);
     bodyTilt.rotation.set(0, 0, 0);
-    if (victoryMode) playAnim("SkateVictory", 0.2, true);
+    bodyTilt.scale.set(1, 1, 1);
+    bodyTilt.visible = true;
+    playAnim("SkatePowerslide", 0.08, true);
+    onPowerslide?.();
+  };
+
+  const setVictoryMode = (enabled) => {
+    victoryMode = Boolean(enabled);
+    previewMode = victoryMode;
+    finishMode = false;
+    activeAirTrick = null;
+    bodyTilt.scale.set(1, 1, 1);
+    bodyTilt.visible = true;
+    if (victoryMode) {
+      modelRoot.position.set(0, 0, 0);
+      modelRoot.rotation.y = REGULAR_STANCE_YAW;
+      bodyTilt.rotation.set(0, -Math.PI * 0.5, 0);
+      playAnim("SkateVictory", 0.16, true);
+      applyVictoryBoardInHand();
+    } else {
+      board.boardPivot.position.set(0, 0, 0);
+      board.boardPivot.rotation.set(0, 0, 0);
+      bodyTilt.rotation.set(0, 0, 0);
+    }
   };
 
   const update = ({
@@ -737,8 +836,66 @@ export function createSkater({
     trackLength = 1200,
     running = false,
     intro = false,
+    finish = false,
     groundSlope = 0,
   }) => {
+    if (finishMode && finish) {
+      finishElapsed += realDt;
+      const u = Math.min(1, finishElapsed / FINISH_DURATION);
+      const brakeK = smooth01(u / 0.44);
+      speed = finishStartSpeed * (1 - brakeK);
+      z -= speed * realDt;
+      x += (0 - x) * (1 - Math.exp(-3.5 * realDt));
+      y = groundY;
+      root.position.set(x, y, z);
+
+      const turnK = smooth01(u / 0.24);
+      bodyTilt.rotation.set(0, -Math.PI * 0.5 * turnK, 0);
+      bodyTilt.scale.set(1, 1, 1);
+      bodyTilt.visible = true;
+
+      const modelY = (BOARD_HEIGHT - 0.012) * (1 - smooth01((u - 0.42) / 0.26));
+      modelRoot.position.set(0, modelY, 0);
+      modelRoot.rotation.y = REGULAR_STANCE_YAW;
+
+      if (finishElapsed >= FINISH_DURATION && !finishVictoryTriggered) {
+        finishVictoryTriggered = true;
+        playAnim("SkateVictory", 0.14, true);
+      }
+
+      mixer.update(realDt);
+
+      if (u < 0.55) {
+        board.boardPivot.position.set(0, 0, 0);
+        board.boardPivot.rotation.set(0, 0, 0);
+        const dAngle = -(speed * realDt) / 0.028;
+        for (const w of board.wheels) w.rotation.x += dAngle;
+      } else if (u < 0.72) {
+        if (!finishPopped) {
+          finishPopped = true;
+          onFinishPop?.();
+        }
+        applyVictoryBoardInHand();
+        const k = smooth01((u - 0.55) / 0.17);
+        board.boardPivot.position.lerpVectors(_finishOriginPos, _finishHoldPos, k);
+        board.boardPivot.quaternion.slerpQuaternions(_finishFlatQuat, _finishHoldQuat, k);
+      } else {
+        if (!finishCaught) {
+          finishCaught = true;
+          onFinishCatch?.();
+        }
+        applyVictoryBoardInHand();
+      }
+
+      shadow.mesh.position.set(x, groundY + 0.025, z);
+      shadow.mesh.scale.setScalar(1);
+
+      if (finishElapsed >= FINISH_DURATION + FINISH_VICTORY_HOLD && !finishCompleteNotified) {
+        finishCompleteNotified = true;
+        onFinishComplete?.();
+      }
+      return;
+    }
     if (introMode && intro) {
       introElapsed += realDt;
       const u = Math.min(1, introElapsed / INTRO_DURATION);
@@ -928,6 +1085,12 @@ export function createSkater({
     if (previewMode && !victoryMode) {
       mixer.update(simDt);
       applyHoldBoardPose();
+    } else if (victoryMode) {
+      modelRoot.position.set(0, 0, 0);
+      modelRoot.rotation.y = REGULAR_STANCE_YAW;
+      bodyTilt.rotation.set(0, -Math.PI * 0.5, 0);
+      mixer.update(simDt);
+      applyVictoryBoardInHand();
     } else {
       applyRideBoardPose();
       const bankZ = THREE.MathUtils.clamp(-vx * 0.042, -0.32, 0.32);
@@ -952,7 +1115,9 @@ export function createSkater({
         const bodyPitchX =
           activeAirTrick.id === "ollie"
             ? THREE.MathUtils.clamp(vy * 0.008, -0.06, 0.08)
-            : THREE.MathUtils.clamp(vy * 0.025, -0.2, 0.25);
+            : activeAirTrick.id === "indy-grab"
+              ? THREE.MathUtils.clamp(vy * 0.01, -0.08, 0.1)
+              : THREE.MathUtils.clamp(vy * 0.025, -0.2, 0.25);
         bodyTilt.rotation.set(bodyPitchX, pose.bodyYawY, bankZ * 0.4);
       } else if (!grounded) {
         bodyTilt.rotation.set(
@@ -1029,6 +1194,7 @@ export function createSkater({
     reset,
     startIntro,
     finishIntroAndPush,
+    startFinishSequence,
     isBoardOnGround: () => !introMode || introBoardDropped,
     changeLane,
     hop,

@@ -241,7 +241,63 @@ def finalize_mesh(name, bm, mat):
     return obj
 
 
-def build_all_landmarks(mat, emissive_mat):
+def build_gron_eld_texture():
+    """Dedicated 128x128 PS1 texture for Umeå's 'Grön eld' stacked emerald glass sculpture."""
+    W, H = 128, 128
+    buf = np.zeros((H, W, 3), dtype=np.float32)
+    rng = np.random.default_rng(208)
+    for y in range(H):
+        t = y / (H - 1)
+        # Subtle vertical glass luminescence + horizontal stacked glass pane striations
+        base = np.array((0.14 + 0.14 * (1 - t), 0.34 + 0.24 * (1 - t), 0.12 + 0.08 * (1 - t)), dtype=np.float32)
+        if y % 3 == 0:
+            base *= 0.68
+        elif y % 7 == 0:
+            base = np.clip(base * 1.38 + np.array((0.06, 0.12, 0.02)), 0.0, 1.0)
+        row_var = rng.uniform(-0.04, 0.04, size=(1, W, 1)).astype(np.float32)
+        buf[y : y + 1, :] = np.clip(base + row_var, 0.0, 1.0)
+    # Brighter chartreuse-lime highlight along the twisted blade edges (left/right U edges)
+    for x in range(16):
+        k = (1.0 - x / 16.0) * 0.48
+        buf[:, x] = np.clip(buf[:, x] + np.array((0.18 * k, 0.36 * k, 0.06 * k)), 0.0, 1.0)
+        buf[:, W - 1 - x] = np.clip(buf[:, W - 1 - x] + np.array((0.18 * k, 0.36 * k, 0.06 * k)), 0.0, 1.0)
+    # Dark granite base band at bottom
+    buf[H - 10 : H, :] = np.array((0.18, 0.20, 0.22), dtype=np.float32)
+    return create_packed_img("umea_gron_eld", buf)
+
+
+def build_sj_train_texture():
+    """Dedicated 256x128 PS1 texture for modern Swedish SJ train (charcoal + silver + SJ green)."""
+    W, H = 256, 128
+    buf = np.zeros((H, W, 3), dtype=np.float32)
+    CHARCOAL = np.array((0.15, 0.17, 0.20), dtype=np.float32)
+    DARK_ROOF = np.array((0.10, 0.12, 0.15), dtype=np.float32)
+    SILVER = np.array((0.72, 0.75, 0.79), dtype=np.float32)
+    SJ_GREEN = np.array((0.08, 0.72, 0.30), dtype=np.float32)
+    WIN_WARM = np.array((1.0, 0.88, 0.56), dtype=np.float32)
+    WIN_DARK = np.array((0.08, 0.11, 0.16), dtype=np.float32)
+    HEADLIGHT = np.array((1.0, 0.96, 0.78), dtype=np.float32)
+
+    buf[:, :] = CHARCOAL
+    buf[0:22, :] = DARK_ROOF
+    buf[92:128, :] = DARK_ROOF * 0.82
+    buf[68:76, :] = SILVER
+    # Signature bright SJ green accent stripe along skirt & cab nose
+    buf[76:82, :] = SJ_GREEN
+    # Row of warm glowing passenger windows across the entire carriage length
+    for x in range(10, W - 12, 18):
+        buf[34:62, x : x + 13] = WIN_DARK
+        buf[37:59, x + 2 : x + 11] = WIN_WARM
+    # Door green bars every ~84px
+    for dx in (86, 170):
+        buf[28:92, dx : dx + 4] = SJ_GREEN
+    # Subtle glowing headlight band near bottom right edge for front-facing UV reuse
+    buf[100:114, 10:34] = HEADLIGHT
+    buf[100:114, W - 34 : W - 10] = HEADLIGHT
+    return create_packed_img("umea_sj_train", buf)
+
+
+def build_all_landmarks(mat, emissive_mat, gron_eld_mat, sj_train_mat):
     objs = []
     UV_OCHRE = uv_cell(0, 0)
     UV_TERRA = uv_cell(0, 1)
@@ -396,6 +452,99 @@ def build_all_landmarks(mat, emissive_mat):
     add_box(bm, uv, (0, 0, 5.7), (9.4, 0.68, 1.18), UV_FINISH)
     objs.append(finalize_mesh("Umea_FinishArch", bm, mat))
 
+    # 13. Umea_GronEld ("Grön eld" by Vicke Lindstrand: twin twisted emerald-glass flame blades)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    add_box(bm, uv, (0, 0, 0.14), (2.7, 1.5, 0.28), (0.05, 0.02, 0.95, 0.06))
+
+    def add_twisted_blade(ox, oy, height, base_w, base_d, twist_total, lean_x=0.0):
+        rings = 14
+        segs = 8
+        ring_verts = []
+        for r in range(rings + 1):
+            t = r / rings
+            z = 0.24 + t * height
+            # Taper gracefully into a flame tip
+            if t < 0.18:
+                width_s = 0.85 + (t / 0.18) * 0.22
+            elif t < 0.72:
+                width_s = 1.07 - ((t - 0.18) / 0.54) * 0.14
+            else:
+                width_s = max(0.06, 0.93 * (1.0 - (t - 0.72) / 0.28) ** 0.85)
+            twist = t * twist_total
+            sway_x = ox + math.sin(t * math.pi) * lean_x
+            sway_y = oy + math.sin(t * math.pi * 1.4) * 0.14
+            ct, st = math.cos(twist), math.sin(twist)
+            verts = []
+            for s in range(segs):
+                ang = (s / segs) * 2.0 * math.pi
+                # Pinched lenticular blade cross-section (sharp edges along X)
+                lx = math.cos(ang) * base_w * width_s
+                ly = math.sin(ang) * abs(math.sin(ang)) * base_d * width_s
+                rx = sway_x + lx * ct - ly * st
+                ry = sway_y + lx * st + ly * ct
+                verts.append(bm.verts.new((rx, ry, z)))
+            ring_verts.append((verts, t))
+        for r in range(rings):
+            v_lo, t_lo = ring_verts[r]
+            v_hi, t_hi = ring_verts[r + 1]
+            for s in range(segs):
+                sn = (s + 1) % segs
+                f = bm.faces.new((v_lo[s], v_lo[sn], v_hi[sn], v_hi[s]))
+                u0 = s / segs
+                u1 = (s + 1) / segs
+                for loop, c in zip(f.loops, [(u0, t_lo), (u1, t_lo), (u1, t_hi), (u0, t_hi)]):
+                    loop[uv].uv = c
+        # Cap top tip
+        top_verts = ring_verts[-1][0]
+        ft = bm.faces.new(top_verts)
+        for loop in ft.loops:
+            loop[uv].uv = (0.5, 0.98)
+
+    add_twisted_blade(-0.72, 0.0, 9.2, 0.62, 0.24, math.radians(175), lean_x=-0.16)
+    add_twisted_blade(0.74, 0.12, 8.2, 0.56, 0.22, math.radians(-165), lean_x=0.14)
+    objs.append(finalize_mesh("Umea_GronEld", bm, gron_eld_mat))
+
+    # 14. Umea_SJTrain (sleek 3-car Swedish SJ train oriented along X axis)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    car_len = 8.8
+    gap = 0.45
+    for idx, cx in enumerate((-car_len - gap, 0.0, car_len + gap)):
+        res = bmesh.ops.create_cube(
+            bm, size=1.0,
+            matrix=Matrix.Translation((cx, 0.0, 1.95)) @ Matrix.Diagonal((car_len, 2.75, 2.95, 1.0))
+        )
+        verts = set(res["verts"])
+        for f in bm.faces:
+            if all(v in verts for v in f.verts):
+                if abs(f.normal.y) > 0.5:
+                    xs = [l.vert.co.x for l in f.loops]
+                    zs = [l.vert.co.z for l in f.loops]
+                    xmin, xmax = min(xs), max(xs)
+                    zmin, zmax = min(zs), max(zs)
+                    for l in f.loops:
+                        u = (l.vert.co.x - xmin) / max(1e-4, xmax - xmin)
+                        v = 0.12 + ((l.vert.co.z - zmin) / max(1e-4, zmax - zmin)) * 0.84
+                        l[uv].uv = (u, v)
+                else:
+                    for l in f.loops:
+                        l[uv].uv = (0.5, 0.85)
+        # Bogies / wheels underneath
+        for bx in (cx - 2.6, cx + 2.6):
+            add_box(bm, uv, (bx, 0.0, 0.35), (1.8, 2.45, 0.65), (0.1, 0.04, 0.3, 0.14))
+        # Subtle roof pantograph on middle car
+        if idx == 1:
+            add_box(bm, uv, (cx, 0.0, 3.65), (1.4, 1.8, 0.42), (0.2, 0.35, 0.6, 0.45))
+    # Aerodynamic sloped noses at both ends
+    for side in (-1, 1):
+        nx = side * (car_len * 1.5 + gap + 0.8)
+        res = bmesh.ops.create_cube(
+            bm, size=1.0,
+            matrix=Matrix.Translation((nx, 0.0, 1.65)) @ Matrix.Diagonal((1.7, 2.55, 2.25, 1.0))
+        )
+        verts = set(res["verts"])
+        set_face_uv_rect(bm, uv, verts, (0.04, 0.05, 0.16, 0.22))
+    objs.append(finalize_mesh("Umea_SJTrain", bm, sj_train_mat))
+
     return objs
 
 
@@ -429,12 +578,15 @@ def render_sheet(objs):
     shot("obstacles", [by_name["Umea_DeliveryVan"], by_name["Umea_GraniteBollard"], by_name["Umea_CafePlanter"], by_name["Umea_TimberKicker"]], (7.5, -8.5, 4.2), (0.2, -1.0, 1.0))
 
     shot("lightarch", [by_name["Umea_LightCableArch"], by_name["Umea_BikeRackRow"]], (3.2, -6.2, 2.2), (0.0, 0.0, 1.2))
-    shot("townhall", [by_name["Umea_TownHall"]], (0.0, -68.0, 22.0), (0.0, 0.0, 22.0))
+    shot("townhall", [by_name["Umea_TownHall"], by_name["Umea_GronEld"]], (0.0, -68.0, 22.0), (0.0, 0.0, 22.0))
+    by_name["Umea_GronEld"].location = (-8.5, -14.0, 0)
+    by_name["Umea_SJTrain"].location = (0.0, 12.0, 0)
+    shot("new_assets", [by_name["Umea_GronEld"], by_name["Umea_SJTrain"]], (16.0, -32.0, 8.5), (-1.0, 2.0, 3.5))
 
     for o in objs:
         o.location = (0, 0, 0)
 
-    bc.make_contact_sheet(tmp, cols=2, rows=2, out_path=SHEET_PATH)
+    bc.make_contact_sheet(tmp, cols=3, rows=2, out_path=SHEET_PATH)
     for p in tmp:
         try:
             os.remove(p)
@@ -449,9 +601,13 @@ def render_sheet(objs):
 def main():
     clear_scene()
     img = build_umea_atlas()
+    gron_img = build_gron_eld_texture()
+    sj_img = build_sj_train_texture()
     mat = make_atlas_mat("UmeaAtlas_PS1", img)
     emissive_mat = make_atlas_mat("UmeaEmissive_PS1", img, emissive_color=(1.0, 0.92, 0.72), emissive_strength=1.4)
-    objs = build_all_landmarks(mat, emissive_mat)
+    gron_eld_mat = make_atlas_mat("UmeaGronEld_PS1", gron_img)
+    sj_train_mat = make_atlas_mat("UmeaSJTrain_PS1", sj_img, emissive_color=(0.8, 0.9, 0.75), emissive_strength=0.35)
+    objs = build_all_landmarks(mat, emissive_mat, gron_eld_mat, sj_train_mat)
 
     total_tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in objs)
     print(f"[umea] Built {len(objs)} meshes ({total_tris} tris total)")

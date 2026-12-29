@@ -9,6 +9,7 @@ Run headless:
 
 import math
 import os
+import subprocess
 import sys
 import numpy as np
 import bpy
@@ -225,7 +226,110 @@ def finalize_mesh(name, bm, mat):
     return obj
 
 
-def build_all_landmarks(mat, emissive_mat):
+def build_shanghai_signs_texture():
+    """
+    Generate a crisp 512x256 multi-colored Nanjing Road Chinese neon signs atlas
+    via ImageMagick + STHeiti Medium (8 distinct upright 64x256 vertical signs).
+    """
+    out_path = os.path.join(RENDER_DIR, "shanghai_signs_atlas.png")
+    font = "/System/Library/Fonts/STHeiti Medium.ttc"
+    # (text, bg_hex, border_hex, text_hex, accent_hex)
+    signs = [
+        ("茂昌眼镜公司", "#d81b60", "#ffe0f0", "#ffffff", "#00e676"),
+        ("泰康食品公司", "#0a8754", "#ffd54f", "#fff176", "#ff5252"),
+        ("亨达利钟表", "#1a237e", "#ff4081", "#ffffff", "#40c4ff"),
+        ("上海市第一食品", "#b71c1c", "#ffea00", "#fff8e1", "#e040fb"),
+        ("上海时装公司", "#006064", "#ff4081", "#ffee58", "#18ffff"),
+        ("南京路生煎包", "#c62828", "#ffb300", "#fffde7", "#ff6e40"),
+        ("大光明钟表", "#0d47a1", "#40c4ff", "#ffffff", "#ffd740"),
+        ("世界美食城", "#4a148c", "#ff9100", "#ffffff", "#ff4081"),
+    ]
+    tmp_cols = []
+    for idx, (text, bg, border, fg, accent) in enumerate(signs):
+        col_path = os.path.join(RENDER_DIR, f"_tmp_sh_sign_{idx}.png")
+        vert = "\n".join(list(text))
+        pt = 32 if len(text) <= 5 else 27
+        cmd = [
+            "/usr/local/bin/magick",
+            "-size", "64x256", f"xc:{bg}",
+            # Decorative neon outer & inner border
+            "-fill", "none", "-stroke", border, "-strokewidth", "4",
+            "-draw", "roundrectangle 4,4 59,251 8,8",
+            "-stroke", accent, "-strokewidth", "2",
+            "-draw", "roundrectangle 9,9 54,246 6,6",
+            # Top neon crest dot/circle
+            "-fill", accent, "-stroke", border, "-strokewidth", "2",
+            "-draw", "circle 32,26 32,14",
+            # Subtle horizontal neon scanbars for retro tube glow
+            "-fill", "rgba(255,255,255,0.10)", "-stroke", "none",
+            "-draw", "rectangle 10,48 54,52 rectangle 10,84 54,88 rectangle 10,120 54,124 rectangle 10,156 54,160 rectangle 10,192 54,196 rectangle 10,228 54,232",
+            # Real Chinese characters (vertical)
+            "-font", font, "-pointsize", str(pt),
+            "-fill", fg, "-stroke", "#00000044", "-strokewidth", "1",
+            "-gravity", "center",
+            "-annotate", "+0+14", vert,
+            col_path,
+        ]
+        subprocess.run(cmd, check=True)
+        tmp_cols.append(col_path)
+
+    append_cmd = ["/usr/local/bin/magick", *tmp_cols, "+append", "-colorspace", "sRGB", "-depth", "8", out_path]
+    subprocess.run(append_cmd, check=True)
+    for p in tmp_cols:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+
+    img = bpy.data.images.load(out_path, check_existing=False)
+    img.name = "shanghai_signs_atlas"
+    img.pack()
+    print(f"[signs] Generated {out_path}")
+    return img
+
+
+def add_sign_panel(bm, uv_layer, center, width, height, depth, col_idx, total_cols=8, rot_z=0.0):
+    """
+    Create a vertical neon sign slab facing both +X and -X (or rotated by rot_z)
+    with guaranteed upright UV mapping on both large faces.
+    """
+    u0 = col_idx / total_cols + 0.004
+    u1 = (col_idx + 1) / total_cols - 0.004
+    v0, v1 = 0.01, 0.99
+    m = (
+        Matrix.Translation(Vector(center))
+        @ Euler((0.0, 0.0, rot_z), "XYZ").to_matrix().to_4x4()
+        @ Matrix.Diagonal((width, depth, height, 1.0))
+    )
+    res = bmesh.ops.create_cube(bm, size=1.0, matrix=m)
+    verts = set(res["verts"])
+    cx, cy, cz = center
+    for f in bm.faces:
+        if all(v in verts for v in f.verts):
+            if f.normal.z > 0.7 or f.normal.z < -0.7:
+                for loop in f.loops:
+                    loop[uv_layer].uv = (0.5 * (u0 + u1), 0.95)
+            else:
+                # Choose horizontal tangent axis for whichever side face this is
+                if abs(f.normal.y) >= abs(f.normal.x):
+                    hs = [loop.vert.co.x for loop in f.loops]
+                    flip = f.normal.y > 0
+                else:
+                    hs = [loop.vert.co.y for loop in f.loops]
+                    flip = f.normal.x < 0
+                zs = [loop.vert.co.z for loop in f.loops]
+                hmin, hmax = min(hs), max(hs)
+                zmin, zmax = min(zs), max(zs)
+                for loop, hv, zv in zip(f.loops, hs, zs):
+                    t = (hv - hmin) / max(1e-4, hmax - hmin)
+                    if flip:
+                        t = 1.0 - t
+                    vt = (zv - zmin) / max(1e-4, zmax - zmin)
+                    loop[uv_layer].uv = (u0 + t * (u1 - u0), v0 + vt * (v1 - v0))
+    return verts
+
+
+def build_all_landmarks(mat, emissive_mat, signs_mat):
     objs = []
     UV_PEARL_STEEL = uv_cell(0, 0)
     UV_PEARL_PINK = uv_cell(0, 1)
@@ -422,6 +526,87 @@ def build_all_landmarks(mat, emissive_mat):
     add_box(bm, uv, (0, 0, 6.0), (9.6, 0.76, 1.38), UV_FINISH)
     objs.append(finalize_mesh("Sh_FinishArch", bm, emissive_mat))
 
+    # 15. Sh_NeonSignClusterA & B (protruding multi-colored REAL Chinese vertical neon signs!)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    add_sign_panel(bm, uv, (0.0, -2.6, 8.2), 1.65, 9.2, 0.36, 0)  # 茂昌眼镜公司 (pink)
+    add_sign_panel(bm, uv, (0.85, 0.4, 7.0), 1.45, 7.6, 0.34, 1)  # 泰康食品公司 (emerald)
+    add_sign_panel(bm, uv, (-0.15, 2.8, 9.2), 1.55, 8.8, 0.36, 2) # 亨达利钟表 (blue/red)
+    add_sign_panel(bm, uv, (0.55, -0.9, 4.4), 1.25, 4.8, 0.30, 5) # 南京路生煎包 (vermilion)
+    objs.append(finalize_mesh("Sh_NeonSignClusterA", bm, signs_mat))
+
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    add_sign_panel(bm, uv, (0.0, -2.2, 8.8), 1.65, 9.4, 0.36, 3)  # 上海市第一食品 (crimson)
+    add_sign_panel(bm, uv, (0.75, 0.9, 7.4), 1.50, 8.2, 0.34, 4)  # 上海时装公司 (cyan/pink)
+    add_sign_panel(bm, uv, (-0.1, 3.1, 8.4), 1.55, 8.6, 0.36, 6)  # 大光明钟表 (cobalt)
+    add_sign_panel(bm, uv, (0.45, -0.6, 4.6), 1.30, 5.2, 0.30, 7) # 世界美食城 (purple/orange)
+    objs.append(finalize_mesh("Sh_NeonSignClusterB", bm, signs_mat))
+
+    # 16. Sh_PudongBackSkyline (wide panoramic Lujiazui skyline behind the 3 iconic towers)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    sky_specs = [
+        (-62, 4, 18, 12, 10, 36, UV_BLDG_B),
+        (-48, 0, 26, 13, 10, 52, UV_SWFC),
+        (-34, 6, 21, 11, 10, 42, UV_BLDG_A),
+        (-12, 10, 29, 12, 10, 58, UV_TWISTY),
+        (10, 8, 25, 11, 10, 50, UV_BLDG_B),
+        (32, 4, 24, 12, 10, 48, UV_SWFC),
+        (46, 0, 28, 13, 10, 56, UV_BLDG_A),
+        (60, 5, 19, 12, 10, 38, UV_BLDG_B),
+    ]
+    for (tx, ty, tz, sx, sy, sz, rect) in sky_specs:
+        add_box(bm, uv, (tx, ty, tz), (sx, sy, sz), rect)
+        # Glowing rooftop beacon strip
+        add_box(bm, uv, (tx, ty, tz * 2.0 + 0.8), (sx * 0.72, sy * 0.72, 1.4), UV_CYAN if tx % 2 == 0 else UV_PEARL_PINK)
+    # Jin Mao-inspired stepped pagoda tower rising behind the trio
+    for tier, (w, h, zc) in enumerate([(12, 18, 9), (10, 14, 25), (8, 12, 38), (6, 10, 49), (4, 8, 58)]):
+        add_box(bm, uv, (-26, 14, zc), (w, w, h), UV_TWISTY if tier % 2 == 0 else UV_SWFC)
+    add_box(bm, uv, (-26, 14, 66.5), (0.9, 0.9, 9.0), UV_GOLD)
+    objs.append(finalize_mesh("Sh_PudongBackSkyline", bm, emissive_mat))
+
+    # 17. Sh_CityCarA (Shanghai turquoise electric taxi sedan + roof sign + lights)
+    def build_city_car(name, body_rect, roof_light=True):
+        bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+        add_box(bm, uv, (0, 0, 0.62), (1.76, 4.15, 0.66), body_rect)      # lower body
+        add_box(bm, uv, (0, -0.15, 1.18), (1.56, 2.25, 0.56), UV_DARK)    # cabin glass
+        add_box(bm, uv, (0, -0.15, 1.48), (1.46, 1.95, 0.12), body_rect)  # roof
+        if roof_light:
+            add_box(bm, uv, (0, 0.12, 1.62), (0.58, 0.24, 0.18), UV_GOLD) # taxi sign
+        # Headlights (+Y front) & taillights (-Y rear)
+        add_box(bm, uv, (-0.60, 2.08, 0.66), (0.36, 0.10, 0.18), UV_GOLD)
+        add_box(bm, uv, (0.60, 2.08, 0.66), (0.36, 0.10, 0.18), UV_GOLD)
+        add_box(bm, uv, (-0.56, -2.08, 0.68), (0.44, 0.10, 0.16), UV_PEARL_PINK)
+        add_box(bm, uv, (0.56, -2.08, 0.68), (0.44, 0.10, 0.16), UV_PEARL_PINK)
+        for wy in (-1.28, 1.28):
+            for wx in (-0.82, 0.82):
+                add_box(bm, uv, (wx, wy, 0.30), (0.22, 0.62, 0.60), UV_DARK)
+        return finalize_mesh(name, bm, emissive_mat)
+
+    objs.append(build_city_car("Sh_CityCarA", UV_CYAN, roof_light=True))
+    objs.append(build_city_car("Sh_CityCarB", UV_SWFC, roof_light=False))
+
+    # 18. Sh_DeliveryRider & Sh_DeliveryRiderB (electric delivery scooter + seated rider + food box)
+    def build_delivery_rider(name, suit_rect):
+        bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+        # Scooter wheels
+        for wy in (-0.54, 0.56):
+            add_box(bm, uv, (0, wy, 0.24), (0.18, 0.46, 0.46), UV_DARK)
+        # Scooter deck, front shield, handlebars, glowing headlight
+        add_box(bm, uv, (0, 0.0, 0.28), (0.42, 1.15, 0.20), UV_DARK)
+        add_box(bm, uv, (0, 0.46, 0.62), (0.48, 0.26, 0.62), suit_rect)
+        add_box(bm, uv, (0, 0.44, 0.96), (0.58, 0.10, 0.10), UV_DARK)
+        add_box(bm, uv, (0, 0.61, 0.72), (0.22, 0.08, 0.18), UV_GOLD)
+        # Big signature insulated food-delivery box on rear rack!
+        add_box(bm, uv, (0, -0.58, 0.88), (0.58, 0.52, 0.54), suit_rect)
+        # Seated rider
+        add_box(bm, uv, (0, -0.02, 0.96), (0.38, 0.28, 0.56), suit_rect)
+        add_box(bm, uv, (0, 0.06, 1.38), (0.24, 0.24, 0.24), UV_PEARL_STEEL)
+        rh = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.18, matrix=Matrix.Translation((0, 0.06, 1.48)))
+        set_face_uv_rect(bm, uv, set(rh["verts"]), suit_rect)
+        return finalize_mesh(name, bm, emissive_mat)
+
+    objs.append(build_delivery_rider("Sh_DeliveryRider", UV_SCOOTER))   # Meituan yellow
+    objs.append(build_delivery_rider("Sh_DeliveryRiderB", UV_CYAN))     # Ele.me blue
+
     return objs
 
 
@@ -455,17 +640,20 @@ def render_sheet(objs):
     by_name["Sh_RiverBarge"].location = (0.0, -10.0, 0.0)
     shot("bridge", [by_name["Sh_BridgePylon"], by_name["Sh_RiverBarge"]], (14.0, -28.0, 12.0), (0.0, -2.0, 10.0))
 
-    # Tile 3: Sightseeing Tram + E-Scooter + Food Cart + Kicker
-    by_name["Sh_EScooter"].location = (-2.6, -2.5, 0.0)
-    by_name["Sh_StreetFoodCart"].location = (2.8, 0.5, 0.0)
-    by_name["Sh_PlazaKicker"].location = (0.0, -4.5, 0.0)
-    shot("nanjing_props", [by_name["Sh_SightseeingTram"], by_name["Sh_EScooter"], by_name["Sh_StreetFoodCart"], by_name["Sh_PlazaKicker"]], (8.5, -10.5, 4.5), (0.0, -1.0, 1.1))
+    # Tile 3: City Cars + Delivery Riders + Kicker
+    by_name["Sh_CityCarA"].location = (-2.6, 0.0, 0.0)
+    by_name["Sh_CityCarB"].location = (2.6, 1.0, 0.0)
+    by_name["Sh_DeliveryRider"].location = (-0.8, -3.5, 0.0)
+    by_name["Sh_DeliveryRiderB"].location = (0.9, -3.5, 0.0)
+    shot("nanjing_props", [by_name["Sh_CityCarA"], by_name["Sh_CityCarB"], by_name["Sh_DeliveryRider"], by_name["Sh_DeliveryRiderB"]], (8.5, -10.5, 4.5), (0.0, -1.0, 1.1))
 
-    # Tile 4: Nanjing Road neon buildings + gantry
+    # Tile 4: Nanjing Road neon buildings + REAL Chinese vertical neon signs!
     by_name["Sh_NanjingBldgA"].location = (-6.5, 0.0, 0.0)
     by_name["Sh_NanjingBldgB"].location = (6.5, 0.0, 0.0)
     by_name["Sh_NanjingBldgB"].rotation_euler = Euler((0, 0, math.pi), "XYZ")
-    shot("nanjing_street", [by_name["Sh_NanjingBldgA"], by_name["Sh_NanjingBldgB"], by_name["Sh_NeonGantry"]], (0.0, -22.0, 7.5), (0.0, 0.0, 7.0))
+    by_name["Sh_NeonSignClusterA"].location = (-2.8, -1.5, 0.0)
+    by_name["Sh_NeonSignClusterB"].location = (2.8, -1.5, 0.0)
+    shot("nanjing_street", [by_name["Sh_NanjingBldgA"], by_name["Sh_NanjingBldgB"], by_name["Sh_NeonSignClusterA"], by_name["Sh_NeonSignClusterB"]], (0.0, -22.0, 7.5), (0.0, 0.0, 7.0))
 
     for o in objs:
         o.location = (0, 0, 0)
@@ -486,9 +674,11 @@ def render_sheet(objs):
 def main():
     clear_scene()
     img = build_shanghai_atlas()
+    signs_img = build_shanghai_signs_texture()
     mat = make_atlas_mat("ShanghaiAtlas_PS1", img, emissive_strength=0.0)
     emissive_mat = make_atlas_mat("ShanghaiEmissive_PS1", img, emissive_strength=0.72)
-    objs = build_all_landmarks(mat, emissive_mat)
+    signs_mat = make_atlas_mat("ShanghaiSigns_Emissive", signs_img, emissive_strength=1.05)
+    objs = build_all_landmarks(mat, emissive_mat, signs_mat)
 
     total_tris = sum(sum(len(p.vertices) - 2 for p in o.data.polygons) for o in objs)
     print(f"[shanghai] Built {len(objs)} meshes ({total_tris} tris total)")

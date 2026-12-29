@@ -92,7 +92,8 @@ export function findNextFocusable(current, candidates, dir) {
   return null;
 }
 
-const FOCUSABLE_SELECTOR = 'button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE_SELECTOR =
+  'button:not(:disabled):not([tabindex="-1"]), a[href]:not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])';
 
 function getVisibleFocusables(container) {
   if (!container) return [];
@@ -119,7 +120,9 @@ function toRectDescriptor(el, id) {
     bottom: r.bottom,
     width: r.width,
     height: r.height,
-    pressed: el.getAttribute("aria-pressed") === "true",
+    pressed:
+      el.getAttribute("aria-pressed") === "true" ||
+      el.getAttribute("aria-checked") === "true",
     el,
   };
 }
@@ -127,7 +130,7 @@ function toRectDescriptor(el, id) {
 /**
  * Spatial focus navigator across active /skate menu surfaces.
  */
-export function createMenuNavigator({ getActiveContext, onFocusMove } = {}) {
+export function createMenuNavigator({ getActiveContext, onFocusMove, onRadioMove } = {}) {
   const focusEl = (el, { notify = false } = {}) => {
     if (!el || typeof el.focus !== "function") return false;
     el.focus({ preventScroll: true });
@@ -162,6 +165,16 @@ export function createMenuNavigator({ getActiveContext, onFocusMove } = {}) {
     const currIdx = active ? focusables.indexOf(active) : -1;
     if (currIdx === -1) {
       return focusDefault({ notify: true });
+    }
+
+    if (
+      (dir === "left" || dir === "right") &&
+      active?.getAttribute?.("role") === "radio"
+    ) {
+      const group = active.closest('[role="radiogroup"]');
+      if (group && typeof onRadioMove === "function") {
+        return Boolean(onRadioMove(group, dir === "right" ? 1 : -1));
+      }
     }
 
     const descriptors = focusables.map((el, idx) => toRectDescriptor(el, idx));

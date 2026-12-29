@@ -660,7 +660,7 @@ def build_all_landmarks(mat, emissive_mat, bus_mat):
             loop[uv].uv = (0.5 * (UV_STRIPE[0] + UV_STRIPE[2]), 0.5 * (UV_STRIPE[1] + UV_STRIPE[3]))
     objs.append(finalize_mesh("Mtl_RoadworkKicker", bm, mat))
 
-    # 15. Mtl_DowntownSkyline (distant SE vista: PVM + 1000 DLG + towers)
+    # 15. Mtl_DowntownSkyline (distant SE vista: PVM + 1000 DLG + wider tower cluster)
     bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
     # Place Ville Marie cruciform tower
     add_box(bm, uv, (-6, 0, 22), (10, 4.5, 44), UV_SKYLINE)
@@ -669,9 +669,12 @@ def build_all_landmarks(mat, emissive_mat, bus_mat):
     # 1000 De La Gauchetière sloped crown
     add_box(bm, uv, (8, -2, 24), (11, 9.5, 48), UV_SKYLINE)
     add_box(bm, uv, (8, -2, 50.5), (7.5, 7.5, 6.0), UV_SKYLINE, (0.35, 0, 0))
-    # Surrounding towers
+    # Surrounding downtown towers
     add_box(bm, uv, (-20, 4, 16), (9, 8, 32), UV_SKYLINE)
+    add_box(bm, uv, (-32, 8, 13), (8.5, 8, 26), UV_SKYLINE)
+    add_box(bm, uv, (-44, 6, 10), (9.5, 8, 20), UV_SKYLINE)
     add_box(bm, uv, (22, 3, 18), (9.5, 9, 36), UV_SKYLINE)
+    add_box(bm, uv, (35, 7, 14), (8.5, 8, 28), UV_SKYLINE)
     add_box(bm, uv, (0, 8, 13), (8, 7, 26), UV_SKYLINE)
     objs.append(finalize_mesh("Mtl_DowntownSkyline", bm, mat))
 
@@ -681,6 +684,67 @@ def build_all_landmarks(mat, emissive_mat, bus_mat):
     add_box(bm, uv, (4.3, 0, 3.1), (0.68, 0.68, 6.2), UV_IRON)
     add_box(bm, uv, (0, 0, 5.7), (9.4, 0.72, 1.25), UV_FINISH)
     objs.append(finalize_mesh("Mtl_FinishArch", bm, mat))
+
+    # 17. Mtl_BixiRider (animated BIXI bicycle + cyclist facing +Y Blender -> -Z glTF)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    UV_STONE = uv_cell(2, 3)
+    # Front & rear wheels
+    for wy in (-0.56, 0.56):
+        rw = bmesh.ops.create_cone(
+            bm, cap_ends=True, segments=8, radius1=0.33, radius2=0.33, depth=0.09,
+            matrix=Matrix.Translation((0, wy, 0.33)) @ Euler((0, math.pi * 0.5, 0), "XYZ").to_matrix().to_4x4()
+        )
+        set_face_uv_rect(bm, uv, set(rw["verts"]), UV_IRON)
+    # Classic BIXI silver/red frame, handlebars, front basket
+    add_box(bm, uv, (0, 0.0, 0.54), (0.11, 1.05, 0.14), UV_STONE)
+    add_box(bm, uv, (0, -0.18, 0.78), (0.11, 0.11, 0.44), UV_BIXI, (0.2, 0, 0))
+    add_box(bm, uv, (0, 0.42, 0.80), (0.10, 0.10, 0.52), UV_STONE, (-0.18, 0, 0))
+    add_box(bm, uv, (0, 0.40, 1.04), (0.58, 0.08, 0.08), UV_IRON)
+    add_box(bm, uv, (0, 0.62, 0.84), (0.34, 0.24, 0.24), UV_BIXI)  # red front basket
+    # Seated cyclist (hips, legs, torso leaned forward, arms, head, helmet)
+    add_box(bm, uv, (-0.14, -0.06, 0.68), (0.16, 0.16, 0.52), UV_IRON, (0.28, 0, 0))
+    add_box(bm, uv, (0.14, 0.04, 0.56), (0.16, 0.16, 0.48), UV_IRON, (-0.15, 0, 0))
+    add_box(bm, uv, (0, -0.06, 1.18), (0.40, 0.28, 0.52), UV_BRICK, (0.28, 0, 0))
+    add_box(bm, uv, (-0.23, 0.18, 1.14), (0.12, 0.44, 0.12), UV_BRICK, (-0.42, 0, 0))
+    add_box(bm, uv, (0.23, 0.18, 1.14), (0.12, 0.44, 0.12), UV_BRICK, (-0.42, 0, 0))
+    add_box(bm, uv, (0, 0.08, 1.56), (0.24, 0.24, 0.26), UV_STONE)
+    # Bright helmet
+    rh = bmesh.ops.create_icosphere(bm, subdivisions=1, radius=0.17, matrix=Matrix.Translation((0, 0.08, 1.69)))
+    set_face_uv_rect(bm, uv, set(rh["verts"]), UV_BIXI)
+    objs.append(finalize_mesh("Mtl_BixiRider", bm, mat))
+
+    # 18. Mtl_BackSkyline (deep twilight horizon towers + Jacques Cartier Bridge arch)
+    bm = bmesh.new(); uv = bm.loops.layers.uv.new("UVMap")
+    back_towers = [
+        (-58, 0, 14, 14, 10, 28),
+        (-42, 4, 22, 12, 10, 44),
+        (-24, 6, 18, 13, 10, 36),
+        (-10, 8, 28, 12, 10, 56),
+        (6, 7, 24, 13, 10, 48),
+        (22, 6, 30, 11, 10, 60),
+        (38, 4, 20, 13, 10, 40),
+        (54, 2, 16, 14, 10, 32),
+    ]
+    for (tx, ty, tz, sx, sy, sz) in back_towers:
+        add_box(bm, uv, (tx, ty, tz), (sx, sy, sz), UV_SKYLINE)
+    # Iconic Jacques Cartier Bridge cantilevered steel arch spanning behind east downtown
+    add_box(bm, uv, (-26, -6, 11.5), (56.0, 1.8, 1.6), UV_IRON)
+    for i in range(9):
+        t = i / 8.0
+        px = -52.0 + t * 52.0
+        arch_h = 8.5 + math.sin(t * math.pi) * 16.0
+        add_box(bm, uv, (px, -6, 11.5 + arch_h * 0.5), (1.1, 1.1, arch_h), UV_IRON)
+        if i % 2 == 0:
+            add_box(bm, uv, (px, -6.9, 12.6), (0.9, 0.5, 0.9), UV_CROSS)
+    # Arched top chord segments
+    for i in range(8):
+        t0, t1 = i / 8.0, (i + 1) / 8.0
+        x0, x1 = -52.0 + t0 * 52.0, -52.0 + t1 * 52.0
+        z0 = 20.0 + math.sin(t0 * math.pi) * 16.0
+        z1 = 20.0 + math.sin(t1 * math.pi) * 16.0
+        ang = math.atan2(z1 - z0, x1 - x0)
+        add_box(bm, uv, (0.5 * (x0 + x1), -6, 0.5 * (z0 + z1)), (math.hypot(x1 - x0, z1 - z0) + 0.5, 1.2, 1.2), UV_IRON, (0, -ang, 0))
+    objs.append(finalize_mesh("Mtl_BackSkyline", bm, mat))
 
     return objs
 

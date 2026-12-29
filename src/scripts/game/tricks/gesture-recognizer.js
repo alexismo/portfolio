@@ -21,9 +21,25 @@ function groupPressed(buttons, group) {
   return group.some((name) => Boolean(buttons[name]));
 }
 
+function advanceStickSteps(steps, stepIdx, sx, sy) {
+  if (!Array.isArray(steps) || stepIdx >= steps.length) return stepIdx;
+  const target = steps[stepIdx];
+  const mag = Math.hypot(sx, sy);
+  if (mag >= 0.52) {
+    const nx = sx / mag;
+    const ny = sy / mag;
+    const tLen = Math.hypot(target[0], target[1]) || 1;
+    const dot = nx * (target[0] / tLen) + ny * (target[1] / tLen);
+    if (dot >= 0.72) {
+      return stepIdx + 1;
+    }
+  }
+  return stepIdx;
+}
+
 /**
- * Pure state-machine step for Gamepad tricks (both Right-Stick flick sequences
- * with optional shoulder hold, and simultaneous shoulder/face chords).
+ * Pure state-machine step for Gamepad tricks (Left-Stick rotations/flicks,
+ * Dual-Stick Left + Right gestures for advanced tricks, and legacy chords).
  * Returns { matched: boolean, activity: boolean }.
  */
 export function evaluateGamepadTrickState(trick, gpState, snapshot) {
@@ -33,14 +49,19 @@ export function evaluateGamepadTrickState(trick, gpState, snapshot) {
   }
 
   const buttons = snapshot.buttons || {};
+  const lx = snapshot.lx ?? 0;
+  const ly = snapshot.ly ?? 0;
   const rx = snapshot.rx ?? 0;
   const ry = snapshot.ry ?? 0;
+  const lMag = Math.hypot(lx, ly);
   const rMag = Math.hypot(rx, ry);
+  gpState.lx = lx;
+  gpState.ly = ly;
   gpState.rx = rx;
   gpState.ry = ry;
 
   const anyBtn = Object.values(buttons).some(Boolean);
-  const activity = anyBtn || rMag > 0.35;
+  const activity = anyBtn || lMag > 0.35 || rMag > 0.35;
 
   if (spec.type === "stick") {
     const hasHold = Array.isArray(spec.holdGroup) && spec.holdGroup.length > 0;
@@ -51,23 +72,25 @@ export function evaluateGamepadTrickState(trick, gpState, snapshot) {
       return { matched: false, activity };
     }
 
+    const useRight = spec.stick === "right";
+    const sx = useRight ? rx : lx;
+    const sy = useRight ? ry : ly;
     const steps = spec.steps || [];
-    const target = steps[gpState.stickStep];
-    if (!target) return { matched: true, activity };
+    gpState.stickStep = advanceStickSteps(steps, gpState.stickStep ?? 0, sx, sy);
+    return { matched: gpState.stickStep >= steps.length, activity };
+  }
 
-    if (rMag >= 0.58) {
-      const nx = rx / rMag;
-      const ny = ry / rMag;
-      const tLen = Math.hypot(target[0], target[1]) || 1;
-      const dot = nx * (target[0] / tLen) + ny * (target[1] / tLen);
-      if (dot >= 0.72) {
-        gpState.stickStep += 1;
-        if (gpState.stickStep >= steps.length) {
-          return { matched: true, activity: true };
-        }
-      }
-    }
-    return { matched: false, activity };
+  if (spec.type === "dual-stick") {
+    const leftSteps = spec.left?.steps || [];
+    const rightSteps = spec.right?.steps || [];
+    gpState.leftStep = advanceStickSteps(leftSteps, gpState.leftStep ?? 0, lx, ly);
+    gpState.rightStep = advanceStickSteps(rightSteps, gpState.rightStep ?? 0, rx, ry);
+    const matched =
+      leftSteps.length > 0 &&
+      rightSteps.length > 0 &&
+      gpState.leftStep >= leftSteps.length &&
+      gpState.rightStep >= rightSteps.length;
+    return { matched, activity };
   }
 
   if (spec.type === "chord") {
@@ -171,6 +194,10 @@ export function createGestureRecognizer({
   // Gamepad trick state
   let gpState = {
     stickStep: 0,
+    leftStep: 0,
+    rightStep: 0,
+    lx: 0,
+    ly: 0,
     rx: 0,
     ry: 0,
     holdMet: false,
@@ -183,6 +210,10 @@ export function createGestureRecognizer({
       keyIndex,
       keyErrorTimer,
       gpStickStep: gpState.stickStep,
+      gpLeftStep: gpState.leftStep,
+      gpRightStep: gpState.rightStep,
+      gpLx: gpState.lx,
+      gpLy: gpState.ly,
       gpRx: gpState.rx,
       gpRy: gpState.ry,
       gpHoldMet: gpState.holdMet,
@@ -195,6 +226,10 @@ export function createGestureRecognizer({
     keyErrorTimer = 0;
     gpState = {
       stickStep: 0,
+      leftStep: 0,
+      rightStep: 0,
+      lx: 0,
+      ly: 0,
       rx: 0,
       ry: 0,
       holdMet: false,
@@ -480,13 +515,19 @@ export function createGestureRecognizer({
     }
 
     const prevStickStep = gpState.stickStep;
+    const prevLeftStep = gpState.leftStep;
+    const prevRightStep = gpState.rightStep;
     const { matched, activity } = evaluateGamepadTrickState(activeTrick, gpState, snapshot);
     if (activity) onInputDetected?.("gamepad");
     emitProgress();
     if (matched) {
       resolved = true;
       onMatch?.(activeTrick, { source: "gamepad" });
-    } else if (gpState.stickStep > prevStickStep) {
+    } else if (
+      gpState.stickStep > prevStickStep ||
+      gpState.leftStep > prevLeftStep ||
+      gpState.rightStep > prevRightStep
+    ) {
       onStepOk?.();
     }
   };

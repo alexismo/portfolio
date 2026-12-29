@@ -7,6 +7,7 @@ export const CHUNK_LENGTH = 30;
 export const GRAYBOX_TRACK_LENGTH = 1200; // 40 chunks
 const CHUNKS_BEHIND = 1;
 const CHUNKS_AHEAD = 7;
+const POST_FINISH_CHUNKS = 5;
 const sourceMaterials = new WeakMap();
 
 const KICKER_PROGRESSION = [
@@ -120,6 +121,9 @@ export function prepareLevelTemplates(levelGltf, worldUniforms) {
   const levelMats = new Set();
   if (levelGltf?.scene) {
     levelGltf.scene.traverse((obj) => {
+      if (obj.isGroup && obj.name && obj !== levelGltf.scene) {
+        templateMap.set(obj.name, obj);
+      }
       if (!obj.isMesh) return;
       const srcMat =
         sourceMaterials.get(obj) ||
@@ -133,7 +137,11 @@ export function prepareLevelTemplates(levelGltf, worldUniforms) {
         if (srcMat?.emissiveMap) {
           ps1Options.emissive = 0xffffff;
           ps1Options.emissiveMap = srcMat.emissiveMap;
-          ps1Options.emissiveIntensity = 0.58;
+          ps1Options.emissiveIntensity = 0.72;
+        } else if (srcMat?.map && srcMat?.name?.toLowerCase().includes("sign")) {
+          ps1Options.emissive = 0xffffff;
+          ps1Options.emissiveMap = srcMat.map;
+          ps1Options.emissiveIntensity = 0.92;
         } else {
           ps1Options.emissive = 0xfff5de;
           ps1Options.emissiveIntensity = 0.9;
@@ -285,7 +293,7 @@ export function createTrackStreamer({
     curbR.position.set(4.4, 0.12, 0);
     chunkGroup.add(curbL, curbR);
 
-    if (levelDef?.buildChunkScenery && index >= 0 && index < totalChunks) {
+    if (levelDef?.buildChunkScenery && index >= 0 && index <= totalChunks + POST_FINISH_CHUNKS) {
       levelDef.buildChunkScenery(index, chunkGroup, templateMap, worldUniforms, sharedMats, {
         startZ,
         endZ,
@@ -314,9 +322,12 @@ export function createTrackStreamer({
       }
     }
 
-    const specs = levelDef?.getChunkSpecs
-      ? levelDef.getChunkSpecs(index, totalChunks)
-      : buildGrayboxChunkSpecs(index, totalChunks);
+    const specs =
+      index >= totalChunks
+        ? []
+        : levelDef?.getChunkSpecs
+          ? levelDef.getChunkSpecs(index, totalChunks)
+          : buildGrayboxChunkSpecs(index, totalChunks);
     const obstacles = [];
     const kickers = [];
 
@@ -359,7 +370,7 @@ export function createTrackStreamer({
   const update = (skaterZ, simDt = 0, elapsed = 0) => {
     const currentIndex = Math.max(0, Math.floor(-skaterZ / CHUNK_LENGTH));
     const minIdx = Math.max(-1, currentIndex - CHUNKS_BEHIND);
-    const maxIdx = Math.min(totalChunks + 1, currentIndex + CHUNKS_AHEAD);
+    const maxIdx = Math.min(totalChunks + POST_FINISH_CHUNKS, currentIndex + CHUNKS_AHEAD);
 
     for (const [idx, chunk] of activeChunks.entries()) {
       if (idx < minIdx || idx > maxIdx) {

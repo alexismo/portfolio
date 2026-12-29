@@ -5,9 +5,15 @@ import "../styles/skate.css";
 import { getImage } from "astro:assets";
 import skinWinterImg from "../images/character/skin-winter.png";
 import skinSummerImg from "../images/character/skin-summer.png";
+import cityMontrealImg from "../images/skate/city-montreal.png";
+import cityUmeaImg from "../images/skate/city-umea.png";
+import cityShanghaiImg from "../images/skate/city-shanghai.png";
 
 const winterChip = await getImage({ src: skinWinterImg, width: 96, format: "webp" });
 const summerChip = await getImage({ src: skinSummerImg, width: 96, format: "webp" });
+const montrealCard = await getImage({ src: cityMontrealImg, width: 560, format: "webp" });
+const umeaCard = await getImage({ src: cityUmeaImg, width: 560, format: "webp" });
+const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: "webp" });
 ---
 
 <!doctype html>
@@ -28,6 +34,9 @@ const summerChip = await getImage({ src: skinSummerImg, width: 96, format: "webp
       data-state="boot-loading"
       data-skin-winter-thumb={winterChip.src}
       data-skin-summer-thumb={summerChip.src}
+      data-city-montreal-img={montrealCard.src}
+      data-city-umea-img={umeaCard.src}
+      data-city-shanghai-img={shanghaiCard.src}
     >
       <div id="skate-viewport" class="skate-viewport" aria-label="PS1 Skate Game"></div>
       <canvas id="skate-gesture-canvas" class="skate-gesture-canvas" aria-hidden="true"></canvas>

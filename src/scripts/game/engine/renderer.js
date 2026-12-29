@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { createPS1Uniforms } from "../../ps1/ps1-material.js";
 import { createPS1PostMaterial } from "../../ps1/ps1-post.js";
+import { createPaintedSkyTexture } from "../levels/skybox-painter.js";
 
 const DEFAULT_ENV = {
   skyTop: 0x1e2c45,
@@ -17,7 +18,7 @@ const DEFAULT_ENV = {
 };
 
 function createSkyDome(topHex, horizonHex) {
-  const geo = new THREE.SphereGeometry(140, 16, 10);
+  const geo = new THREE.SphereGeometry(240, 24, 14);
   const pos = geo.attributes.position;
   const colors = new Float32Array(pos.count * 3);
   const topColor = new THREE.Color(topHex);
@@ -104,7 +105,7 @@ export function createGameRenderer(container, options = {}) {
     DEFAULT_ENV.fogFar
   );
 
-  const camera = new THREE.PerspectiveCamera(52, 1, 0.5, 160);
+  const camera = new THREE.PerspectiveCamera(52, 1, 0.5, 280);
   camera.position.set(0, 3.0, 6.4);
 
   const skyDome = createSkyDome(DEFAULT_ENV.skyTop, DEFAULT_ENV.skyHorizon);
@@ -207,7 +208,18 @@ export function createGameRenderer(container, options = {}) {
 
   const setEnvironment = (env = {}) => {
     const next = { ...DEFAULT_ENV, ...env };
-    updateSkyDomeColors(skyDome, next.skyTop, next.skyHorizon);
+    if (next.skyId) {
+      const tex = createPaintedSkyTexture(next.skyId);
+      skyDome.material.map = tex;
+      skyDome.material.vertexColors = false;
+      skyDome.material.color.setHex(0xffffff);
+      skyDome.material.needsUpdate = true;
+    } else {
+      skyDome.material.map = null;
+      skyDome.material.vertexColors = true;
+      updateSkyDomeColors(skyDome, next.skyTop, next.skyHorizon);
+      skyDome.material.needsUpdate = true;
+    }
     scene.background.setHex(next.fogColor);
     scene.fog.color.setHex(next.fogColor);
     scene.fog.near = next.fogNear;

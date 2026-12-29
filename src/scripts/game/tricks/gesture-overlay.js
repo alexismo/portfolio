@@ -10,7 +10,7 @@ const DIR_ARROW = {
  * tailored automatically to the active input modality:
  *   - "touch": dashed ghost paths, pulsing start dots, beads, live ink trails
  *   - "keyboard": monochrome directional keycap sequence (Arrows / WASD)
- *   - "gamepad": Right-Stick flick dial or simultaneous shoulder/face chords
+ *   - "gamepad": Left-Stick rotation dial or Dual-Stick (L + R) rotation dials
  */
 export function createGestureOverlay(canvasEl) {
   const ctx = canvasEl.getContext("2d");
@@ -26,6 +26,10 @@ export function createGestureOverlay(canvasEl) {
     keyIndex: 0,
     keyErrorTimer: 0,
     gpStickStep: 0,
+    gpLeftStep: 0,
+    gpRightStep: 0,
+    gpLx: 0,
+    gpLy: 0,
     gpRx: 0,
     gpRy: 0,
     gpHoldMet: false,
@@ -224,6 +228,117 @@ export function createGestureOverlay(canvasEl) {
     ctx.restore();
   };
 
+  const drawStickDial = (dialCx, dialCy, dialR, { label, steps, currentStep, sx, sy, stepLabels }) => {
+    const doneAll = steps.length > 0 && currentStep >= steps.length;
+
+    ctx.save();
+    // Outer stick dial
+    ctx.beginPath();
+    ctx.arc(dialCx, dialCy, dialR, 0, Math.PI * 2);
+    ctx.fillStyle = doneAll ? "rgba(255, 226, 122, 0.16)" : "rgba(9, 9, 12, 0.68)";
+    ctx.fill();
+    ctx.lineWidth = doneAll ? 3.5 : 2;
+    ctx.strokeStyle = doneAll ? "#ffe27a" : "rgba(255, 255, 255, 0.45)";
+    if (doneAll) {
+      ctx.shadowColor = "rgba(255, 226, 122, 0.7)";
+      ctx.shadowBlur = 10;
+    }
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+
+    // Subtle stick label ("L" / "R") in center
+    if (label) {
+      ctx.font = `800 ${Math.max(12, Math.round(dialR * 0.34))}px "proxima-vara", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = doneAll ? "#ffe27a" : "rgba(255, 255, 255, 0.28)";
+      ctx.fillText(label, dialCx, dialCy + 0.5);
+    }
+
+    // Connected dashed guide path between waypoints in rotation order
+    if (steps.length > 1) {
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      const p0 = [
+        dialCx + steps[0][0] * (dialR * 0.84),
+        dialCy + steps[0][1] * (dialR * 0.84),
+      ];
+      ctx.moveTo(p0[0], p0[1]);
+      for (let i = 1; i < steps.length; i += 1) {
+        ctx.lineTo(
+          dialCx + steps[i][0] * (dialR * 0.84),
+          dialCy + steps[i][1] * (dialR * 0.84)
+        );
+      }
+      ctx.strokeStyle = doneAll ? "rgba(255, 226, 122, 0.85)" : "rgba(255, 255, 255, 0.28)";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Active dashed guide segment to next waypoint
+    const activeTarget = steps[currentStep];
+    if (activeTarget) {
+      const fromPt =
+        currentStep > 0
+          ? [
+              dialCx + steps[currentStep - 1][0] * (dialR * 0.84),
+              dialCy + steps[currentStep - 1][1] * (dialR * 0.84),
+            ]
+          : [dialCx, dialCy];
+      const toPt = [
+        dialCx + activeTarget[0] * (dialR * 0.84),
+        dialCy + activeTarget[1] * (dialR * 0.84),
+      ];
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      ctx.moveTo(fromPt[0], fromPt[1]);
+      ctx.lineTo(toPt[0], toPt[1]);
+      ctx.strokeStyle = "#ffe27a";
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Waypoint markers around rim
+    for (let i = 0; i < steps.length; i += 1) {
+      const wx = dialCx + steps[i][0] * (dialR * 0.84);
+      const wy = dialCy + steps[i][1] * (dialR * 0.84);
+      const done = i < currentStep;
+      const active = i === currentStep;
+      const pulse = active ? 1 + Math.sin(animTime * 8) * 0.22 : 1;
+      const baseR = dialR < 45 ? 5.5 : 8;
+
+      ctx.beginPath();
+      ctx.arc(wx, wy, (active ? baseR + 2 : baseR) * pulse, 0, Math.PI * 2);
+      ctx.fillStyle = done ? "#ffffff" : active ? "#ffe27a" : "rgba(255,255,255,0.34)";
+      ctx.fill();
+    }
+
+    // Live analog stick dot
+    const mag = Math.min(1, Math.hypot(sx, sy));
+    const ang = Math.atan2(sy, sx);
+    const dotX = dialCx + Math.cos(ang) * mag * dialR;
+    const dotY = dialCy + Math.sin(ang) * mag * dialR;
+    ctx.beginPath();
+    ctx.arc(dotX, dotY, dialR < 45 ? 6 : 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#ffffff";
+    ctx.shadowColor = "rgba(255,255,255,0.85)";
+    ctx.shadowBlur = 8;
+    ctx.fill();
+    ctx.restore();
+
+    if (stepLabels?.length) {
+      ctx.save();
+      ctx.font = `700 ${dialR < 45 ? 11 : 13}px "proxima-vara", sans-serif`;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = doneAll ? "#ffe27a" : "rgba(255,255,255,0.9)";
+      ctx.fillText(stepLabels.join("→"), dialCx, dialCy + dialR + (dialR < 45 ? 15 : 18));
+      ctx.restore();
+    }
+  };
+
   const drawGamepadPrompt = (cx, cy, radius) => {
     const spec = activeTrick.gamepad;
     if (assistMode || !spec) {
@@ -231,97 +346,59 @@ export function createGestureOverlay(canvasEl) {
       return;
     }
 
-    const { gpStickStep = 0, gpRx = 0, gpRy = 0, gpHoldMet = false, gpGroupMet = [] } = inputProgress;
+    const {
+      gpStickStep = 0,
+      gpLeftStep = 0,
+      gpRightStep = 0,
+      gpLx = 0,
+      gpLy = 0,
+      gpRx = 0,
+      gpRy = 0,
+      gpHoldMet = false,
+      gpGroupMet = [],
+    } = inputProgress;
 
     if (spec.type === "stick") {
       const dialR = guideRect.half * 0.68;
-      const dialCy = spec.holdLabel ? cy + 8 : cy - 4;
+      const dialCy = spec.holdLabel ? cy + 8 : cy - 6;
 
       if (spec.holdLabel) {
         drawPill(spec.holdLabel, cx, dialCy - dialR - 22, gpHoldMet);
       }
 
-      // Outer stick dial
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(cx, dialCy, dialR, 0, Math.PI * 2);
-      ctx.fillStyle = "rgba(9, 9, 12, 0.65)";
-      ctx.fill();
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.45)";
-      ctx.stroke();
+      const useRight = spec.stick === "right";
+      drawStickDial(cx, dialCy, dialR, {
+        label: useRight ? "R" : "L",
+        steps: spec.steps || [],
+        currentStep: gpStickStep,
+        sx: useRight ? gpRx : gpLx,
+        sy: useRight ? gpRy : gpLy,
+        stepLabels: spec.stepLabels || [],
+      });
+      return;
+    }
 
-      // Subtle center crosshairs
-      ctx.beginPath();
-      ctx.moveTo(cx - 8, dialCy);
-      ctx.lineTo(cx + 8, dialCy);
-      ctx.moveTo(cx, dialCy - 8);
-      ctx.lineTo(cx, dialCy + 8);
-      ctx.strokeStyle = "rgba(255,255,255,0.28)";
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+    if (spec.type === "dual-stick") {
+      const dialR = Math.max(30, Math.min(44, radius * 0.34));
+      const dialOffset = Math.min(radius * 0.46, dialR + 10);
+      const dialCy = cy - 8;
 
-      // Dashed guide line from center/previous waypoint to active target
-      const steps = spec.steps || [];
-      const activeTarget = steps[gpStickStep];
-      if (activeTarget) {
-        const fromPt =
-          gpStickStep > 0
-            ? [
-                cx + steps[gpStickStep - 1][0] * (dialR * 0.85),
-                dialCy + steps[gpStickStep - 1][1] * (dialR * 0.85),
-              ]
-            : [cx, dialCy];
-        const toPt = [
-          cx + activeTarget[0] * (dialR * 0.85),
-          dialCy + activeTarget[1] * (dialR * 0.85),
-        ];
-        ctx.beginPath();
-        ctx.setLineDash([6, 5]);
-        ctx.moveTo(fromPt[0], fromPt[1]);
-        ctx.lineTo(toPt[0], toPt[1]);
-        ctx.strokeStyle = "#ffe27a";
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-
-      // Waypoint markers around rim
-      for (let i = 0; i < steps.length; i += 1) {
-        const wx = cx + steps[i][0] * (dialR * 0.85);
-        const wy = dialCy + steps[i][1] * (dialR * 0.85);
-        const done = i < gpStickStep;
-        const active = i === gpStickStep;
-        const pulse = active ? 1 + Math.sin(animTime * 8) * 0.2 : 1;
-
-        ctx.beginPath();
-        ctx.arc(wx, wy, (active ? 10 : 7) * pulse, 0, Math.PI * 2);
-        ctx.fillStyle = done ? "#ffffff" : active ? "#ffe27a" : "rgba(255,255,255,0.35)";
-        ctx.fill();
-      }
-
-      // Live analog Right-Stick dot
-      const mag = Math.min(1, Math.hypot(gpRx, gpRy));
-      const ang = Math.atan2(gpRy, gpRx);
-      const dotX = cx + Math.cos(ang) * mag * dialR;
-      const dotY = dialCy + Math.sin(ang) * mag * dialR;
-      ctx.beginPath();
-      ctx.arc(dotX, dotY, 8, 0, Math.PI * 2);
-      ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = "rgba(255,255,255,0.85)";
-      ctx.shadowBlur = 8;
-      ctx.fill();
-      ctx.restore();
-
-      // Step summary beneath dial
-      const summary = (spec.stepLabels || []).join(" → ");
-      ctx.save();
-      ctx.font = '700 13px "proxima-vara", sans-serif';
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillStyle = "rgba(255,255,255,0.9)";
-      ctx.fillText(summary, cx, Math.min(cy + radius - 22, dialCy + dialR + 18));
-      ctx.restore();
+      drawStickDial(cx - dialOffset, dialCy, dialR, {
+        label: "L",
+        steps: spec.left?.steps || [],
+        currentStep: gpLeftStep,
+        sx: gpLx,
+        sy: gpLy,
+        stepLabels: spec.left?.stepLabels || [],
+      });
+      drawStickDial(cx + dialOffset, dialCy, dialR, {
+        label: "R",
+        steps: spec.right?.steps || [],
+        currentStep: gpRightStep,
+        sx: gpRx,
+        sy: gpRy,
+        stepLabels: spec.right?.stepLabels || [],
+      });
       return;
     }
 

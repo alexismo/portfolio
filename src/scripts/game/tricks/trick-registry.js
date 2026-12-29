@@ -171,6 +171,26 @@ export function ollieBoardCurve(u) {
   return { pitchX, liftY };
 }
 
+/**
+ * Shared Indy Grab board pitch (rad, +nose up), roll (rad, +toeside edge up),
+ * and vertical lift (m) matching build_skate_assets.py indy_grab_board_curve(t)
+ * so both boot soles and the grabbing back hand stay locked to the deck.
+ */
+export function indyGrabBoardCurve(u) {
+  const t = Math.max(0, Math.min(1, u));
+  let tuck = 1;
+  if (t < 0.22) {
+    tuck = smooth(t / 0.22);
+  } else if (t > 0.74) {
+    tuck = 1 - smooth((t - 0.74) / 0.26);
+  }
+  return {
+    pitchX: 0.16 * tuck,
+    rollZ: 0.14 * tuck,
+    liftY: 0.30 * tuck,
+  };
+}
+
 // --- Cleaned-up geometric paths derived from skate/gestures/*.png ---
 
 // 1. Ollie (1 finger, top -> down -> rounded turn -> straight back up)
@@ -259,7 +279,7 @@ export const TRICKS = [
     clip: "TrickOllie",
     threshold: 0.56,
     keySeq: ["down", "up"],
-    gamepad: { type: "stick", steps: [[0, 1], [0, -1]], stepLabels: ["↓", "↑"], badge: "RIGHT STICK" },
+    gamepad: { type: "stick", stick: "left", steps: [[0, 1], [0, -1]], stepLabels: ["↓", "↑"], badge: "LEFT STICK" },
     rawPaths: [OLLIE_RAW],
     sampleBoardPose: (u) => {
       const { pitchX, liftY } = ollieBoardCurve(u);
@@ -282,7 +302,7 @@ export const TRICKS = [
     clip: "TrickFlip",
     threshold: 0.58,
     keySeq: ["left", "down", "right"],
-    gamepad: { type: "stick", steps: [[-1, 0], [0, 1], [1, 0]], stepLabels: ["←", "↓", "→"], badge: "RIGHT STICK" },
+    gamepad: { type: "stick", stick: "left", steps: [[-1, 0], [0, 1], [1, 0]], stepLabels: ["←", "↓", "→"], badge: "LEFT STICK" },
     rawPaths: [POP_SHUVIT_RAW],
     sampleBoardPose: (u) => {
       const s = smooth(Math.min(1, u / 0.82));
@@ -304,7 +324,7 @@ export const TRICKS = [
     clip: "TrickFlip",
     threshold: 0.56,
     keySeq: ["up", "left", "down"],
-    gamepad: { type: "stick", steps: [[0, 1], [-0.707, -0.707]], stepLabels: ["↓", "↖"], badge: "RIGHT STICK" },
+    gamepad: { type: "stick", stick: "left", steps: [[0, 1], [-1, 0], [0, -1]], stepLabels: ["↓", "←", "↑"], badge: "LEFT STICK" },
     rawPaths: [KICKFLIP_RAW],
     sampleBoardPose: (u) => {
       const s = smooth(Math.min(1, u / 0.84));
@@ -326,7 +346,7 @@ export const TRICKS = [
     clip: "TrickFlip",
     threshold: 0.56,
     keySeq: ["up", "right", "down"],
-    gamepad: { type: "stick", steps: [[0, 1], [0.707, -0.707]], stepLabels: ["↓", "↗"], badge: "RIGHT STICK" },
+    gamepad: { type: "stick", stick: "left", steps: [[0, 1], [1, 0], [0, -1]], stepLabels: ["↓", "→", "↑"], badge: "LEFT STICK" },
     rawPaths: [HEELFLIP_RAW],
     sampleBoardPose: (u) => {
       const s = smooth(Math.min(1, u / 0.84));
@@ -349,15 +369,18 @@ export const TRICKS = [
     clip: "TrickGrab",
     threshold: 0.58,
     keySeq: ["right", "down", "left"],
-    gamepad: { type: "chord", groups: [["rb", "rt"], ["b"]], labels: ["R1/RB", "○/B"], badge: "GRAB COMBO" },
+    gamepad: { type: "stick", stick: "left", steps: [[1, 0], [0, 1], [-0.707, 0.707]], stepLabels: ["→", "↓", "↙"], badge: "LEFT STICK" },
     rawPaths: [INDY_GRAB_RAW],
-    sampleBoardPose: (u) => ({
-      pitchX: Math.sin(u * Math.PI) * 0.18,
-      yawY: 0,
-      rollZ: Math.sin(u * Math.PI) * 0.28,
-      liftY: Math.sin(u * Math.PI) * 0.04,
-      bodyYawY: 0,
-    }),
+    sampleBoardPose: (u) => {
+      const { pitchX, rollZ, liftY } = indyGrabBoardCurve(u);
+      return {
+        pitchX,
+        yawY: 0,
+        rollZ,
+        liftY,
+        bodyYawY: 0,
+      };
+    },
   }),
   buildTrickDef({
     id: "180-360-spin",
@@ -369,7 +392,12 @@ export const TRICKS = [
     clip: "TrickSpin",
     threshold: 0.56,
     keySeq: ["left", "right", "left", "right"],
-    gamepad: { type: "chord", groups: [["lb", "lt"], ["rb", "rt"]], labels: ["L1/LB", "R1/RB"], badge: "DUAL SHOULDERS" },
+    gamepad: {
+      type: "dual-stick",
+      left: { steps: [[-1, 0], [-0.707, 0.707], [0, 1]], stepLabels: ["←", "↙", "↓"] },
+      right: { steps: [[1, 0], [0.707, -0.707], [0, -1]], stepLabels: ["→", "↗", "↑"] },
+      badge: "LEFT + RIGHT STICK",
+    },
     rawPaths: [SPIN_PATH_A, SPIN_PATH_B],
     sampleBoardPose: (u, heightBoost = 1) => {
       const s = smooth(Math.min(1, u / 0.88));
@@ -393,7 +421,12 @@ export const TRICKS = [
     clip: "TrickFlip",
     threshold: 0.54,
     keySeq: ["down", "left", "up", "right"],
-    gamepad: { type: "stick", holdGroup: ["lb", "lt"], holdLabel: "HOLD L1/LB", steps: [[0, 1], [0, -1]], stepLabels: ["↓", "↑"], badge: "L1 + RIGHT STICK" },
+    gamepad: {
+      type: "dual-stick",
+      left: { steps: [[-1, 0], [-0.707, -0.707], [0, -1]], stepLabels: ["←", "↖", "↑"] },
+      right: { steps: [[1, 0], [0, 1], [-1, 0]], stepLabels: ["→", "↓", "←"] },
+      badge: "LEFT + RIGHT STICK",
+    },
     rawPaths: [TRE_PATH_A, TRE_PATH_B],
     sampleBoardPose: (u) => {
       const s = smooth(Math.min(1, u / 0.86));
@@ -416,7 +449,12 @@ export const TRICKS = [
     clip: "TrickSpecial",
     threshold: 0.52,
     keySeq: ["up", "right", "down", "left", "up"],
-    gamepad: { type: "chord", groups: [["lb", "lt"], ["rb", "rt"], ["y"]], labels: ["L1/LB", "R1/RB", "△/Y"], badge: "STAR SPECIAL" },
+    gamepad: {
+      type: "dual-stick",
+      left: { steps: [[0, -1], [1, 0], [0, 1], [-1, 0]], stepLabels: ["↑", "→", "↓", "←"] },
+      right: { steps: [[0, -1], [-1, 0], [0, 1], [1, 0]], stepLabels: ["↑", "←", "↓", "→"] },
+      badge: "DUAL 360° SPIN",
+    },
     rawPaths: [STAR_RAW],
     sampleBoardPose: (u) => {
       const s = smooth(Math.min(1, u / 0.88));
