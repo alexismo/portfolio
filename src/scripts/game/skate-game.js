@@ -5,6 +5,7 @@ import { createGameLoop } from "./engine/loop.js";
 import { createInputController } from "./engine/input.js";
 import { createLoadingScreen } from "./ui/loading-screen.js";
 import { createMenuNavigator } from "./ui/menu-nav.js";
+import { createPS1UiCanvas } from "./ui/ui-canvas.js";
 import { createSkater } from "./entities/skater.js";
 import { createCollectibleManager } from "./entities/collectibles.js";
 import { aabbIntersects } from "./entities/obstacles.js";
@@ -46,6 +47,7 @@ function saveSkinId(id) {
 export function initSkateGame() {
   const appEl = document.getElementById("skate-app");
   const viewportEl = document.getElementById("skate-viewport");
+  const uiLayerEl = document.getElementById("skate-ui-layer");
   const gestureCanvas = document.getElementById("skate-gesture-canvas");
   const loadingEl = document.getElementById("skate-loading-screen");
   const startEl = document.getElementById("skate-start-screen");
@@ -97,6 +99,12 @@ export function initSkateGame() {
   }
 
   const gestureOverlay = gestureCanvas ? createGestureOverlay(gestureCanvas) : null;
+  const uiCanvas = createPS1UiCanvas({
+    appEl,
+    uiLayerEl,
+    pixelHeight: 400,
+    ps1Enabled: gameRenderer.isPS1Enabled(),
+  });
 
   let activeLevel = LEVELS[0];
   let collectiblesGltf = null;
@@ -184,19 +192,24 @@ export function initSkateGame() {
         next !== "level-intro" &&
         next !== "level-finish" &&
         next !== "paused";
+      hudEl.inert = next === "paused";
     }
+    if (pauseDialog) pauseDialog.hidden = next !== "paused";
     if (completeEl) completeEl.hidden = next !== "level-complete";
     if (countdownEl && next !== "level-intro") countdownEl.hidden = true;
+    uiCanvas.markDirty();
   };
 
   const showToast = (msg, durationMs = 1100) => {
     if (!toastEl) return;
     toastEl.textContent = msg;
     toastEl.hidden = false;
+    uiCanvas.markDirty();
     if (toastTimer) window.clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toastEl.hidden = true;
       toastTimer = 0;
+      uiCanvas.markDirty();
     }, durationMs);
   };
 
@@ -204,6 +217,7 @@ export function initSkateGame() {
     for (let i = 0; i < hudWordSlots.length; i += 1) {
       hudWordSlots[i].classList.toggle("is-lit", (mask & (1 << i)) !== 0);
     }
+    uiCanvas.markDirty();
   };
 
   const syncHud = () => {
@@ -224,6 +238,7 @@ export function initSkateGame() {
       const c = collectibles.getCounts();
       hudPickupsEl.textContent = `${c.pickupsCollected}/${c.pickupsTotal}`;
     }
+    uiCanvas.markDirty();
   };
 
   const cancelKickerSlowMo = (snapSpeed = true) => {
@@ -549,11 +564,12 @@ export function initSkateGame() {
       soundBtn.setAttribute("aria-pressed", String(on));
       soundBtn.textContent = on ? "Sound: On" : "Sound: Off";
     }
+    uiCanvas.markDirty();
   };
 
   const menuNav = createMenuNavigator({
     getActiveContext: () => {
-      if (state === "paused" && pauseDialog?.open) {
+      if (state === "paused" && pauseDialog && !pauseDialog.hidden) {
         return {
           container: pauseDialog,
           defaultSelector: '[data-pause-action="resume"]',
@@ -604,14 +620,11 @@ export function initSkateGame() {
     audio.play("ui-pause-open", { bus: "ui", volume: 0.78 });
     input.setMode("ui");
     syncPauseButtons();
-    if (pauseDialog && !pauseDialog.open) {
-      pauseDialog.showModal();
-    }
     menuNav.focusDefault({ notify: false });
+    uiCanvas.markDirty();
   };
 
   const closePause = () => {
-    if (pauseDialog?.open) pauseDialog.close();
     if (state === "paused") {
       audio.setPaused(false);
       audio.play("ui-pause-close", { bus: "ui", volume: 0.78 });
@@ -631,7 +644,7 @@ export function initSkateGame() {
     });
   };
 
-  const input = createInputController(viewportEl, {
+  const input = createInputController(appEl, {
     onLaneLeft: () => skater?.changeLane(-1),
     onLaneRight: () => skater?.changeLane(1),
     onHop: () => skater?.hop(),
@@ -709,46 +722,29 @@ export function initSkateGame() {
     pauseActions.insertBefore(assistBtn, menuBtn || null);
   }
 
-  let pressedOutsidePause = false;
-  const isOutsideDialog = (dialog, e) => {
-    const r = dialog.getBoundingClientRect();
-    return (
-      e.clientX < r.left ||
-      e.clientX > r.right ||
-      e.clientY < r.top ||
-      e.clientY > r.bottom
-    );
+  let pressedPauseBackdrop = false;
+  const onPauseBackdropDown = (e) => {
+    pressedPauseBackdrop = e.target === pauseDialog;
   };
-  const supportsClosedBy = "closedBy" in HTMLDialogElement.prototype;
-  const onPauseCancel = (e) => {
-    e.preventDefault();
-    closePause();
-  };
-  const onPauseDown = (e) => {
-    pressedOutsidePause = isOutsideDialog(pauseDialog, e);
-  };
-  const onPauseUp = (e) => {
-    if (pressedOutsidePause && isOutsideDialog(pauseDialog, e)) closePause();
-    pressedOutsidePause = false;
-  };
-  pauseDialog?.addEventListener("cancel", onPauseCancel);
-  if (!supportsClosedBy && pauseDialog) {
-    pauseDialog.addEventListener("pointerdown", onPauseDown);
-    pauseDialog.addEventListener("pointerup", onPauseUp);
-  }
+  pauseDialog?.addEventListener("pointerdown", onPauseBackdropDown);
   pauseDialog?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-pause-action]");
-    if (!btn) return;
+    if (!btn) {
+      if (e.target === pauseDialog && pressedPauseBackdrop) closePause();
+      pressedPauseBackdrop = false;
+      return;
+    }
+    pressedPauseBackdrop = false;
     const action = btn.dataset.pauseAction;
     if (action === "resume") {
       closePause();
     } else if (action === "restart") {
-      if (pauseDialog.open) pauseDialog.close();
       audio.setPaused(false);
       audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
       startLevelRun(activeLevel);
     } else if (action === "toggle-ps1") {
       gameRenderer.setPS1Enabled(!gameRenderer.isPS1Enabled());
+      uiCanvas.setPS1Enabled(gameRenderer.isPS1Enabled());
       audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
       syncPauseButtons();
       syncStartButtons();
@@ -764,7 +760,6 @@ export function initSkateGame() {
       syncPauseButtons();
       syncStartButtons();
     } else if (action === "menu") {
-      if (pauseDialog.open) pauseDialog.close();
       audio.setPaused(false);
       audio.play("ui-pause-close", { bus: "ui", volume: 0.75 });
       goToStartScreen();
@@ -829,6 +824,7 @@ export function initSkateGame() {
       if (id === busyId) chip.setAttribute("aria-busy", "true");
       else chip.removeAttribute("aria-busy");
     }
+    uiCanvas.markDirty();
   };
 
   const handleSkinSelect = async (skinId) => {
@@ -904,6 +900,7 @@ export function initSkateGame() {
         statusEl.textContent = `${cityShort}, ${activeIdx + 1} of ${LEVELS.length}`;
       }
     }
+    uiCanvas.markDirty();
   };
 
   const handleCitySelect = (cityId, { dir = 0, announce = false } = {}) => {
@@ -1099,6 +1096,7 @@ export function initSkateGame() {
     }
     syncStartButtons();
     syncCityButtons();
+    uiCanvas.markDirty();
   };
 
   const showCompleteScreen = () => {
@@ -1150,6 +1148,7 @@ export function initSkateGame() {
     if (input.getInputSource() !== "touch") {
       menuNav.focusDefault({ notify: false });
     }
+    uiCanvas.markDirty();
   };
 
   const beginCountdown = () => {
@@ -1178,6 +1177,7 @@ export function initSkateGame() {
     audio.play("run-count-tick", { bus: "ui", volume: 0.8 });
     setState("level-intro");
     input.setMode("ui");
+    uiCanvas.markDirty();
   };
 
   const startLevelRun = async (levelDef) => {
@@ -1313,6 +1313,7 @@ export function initSkateGame() {
             if (countdownEl) countdownEl.textContent = String(countdownStep);
             audio.play("run-count-tick", { bus: "ui", volume: 0.8 });
             countdownTimer = 0.55;
+            uiCanvas.markDirty();
           } else {
             if (countdownEl) countdownEl.textContent = "GO!";
             audio.play("run-count-go", { bus: "ui", volume: 0.9 });
@@ -1321,6 +1322,7 @@ export function initSkateGame() {
             input.setMode("gameplay");
             window.setTimeout(() => {
               if (countdownEl) countdownEl.hidden = true;
+              uiCanvas.markDirty();
             }, 320);
           }
         }
@@ -1571,6 +1573,7 @@ export function initSkateGame() {
       }
 
       gameRenderer.render();
+      uiCanvas.requestPaint();
       gestureOverlay?.update(realDt);
     },
     onVisibilityPause: () => {
@@ -1591,6 +1594,9 @@ export function initSkateGame() {
         level: activeLevel.id,
         skin: activeSkinId,
         ps1Enabled: gameRenderer.isPS1Enabled(),
+        htmlInCanvas: uiCanvas.isSupported?.() ?? uiCanvas.supported,
+        htmlInCanvasReason: uiCanvas.getStatus?.().reason || "",
+        htmlInCanvasStatus: uiCanvas.getStatus?.() || null,
         keyboardAssist,
         z: s.z ?? 0,
         x: s.x ?? 0,
@@ -1720,12 +1726,9 @@ export function initSkateGame() {
     disposeHeroScene();
     disposeActiveLevel();
     loader.dispose();
+    uiCanvas.dispose();
     gameRenderer.dispose();
-    pauseDialog?.removeEventListener("cancel", onPauseCancel);
-    if (!supportsClosedBy && pauseDialog) {
-      pauseDialog.removeEventListener("pointerdown", onPauseDown);
-      pauseDialog.removeEventListener("pointerup", onPauseUp);
-    }
+    pauseDialog?.removeEventListener("pointerdown", onPauseBackdropDown);
     delete window.__skateDebug;
   };
 

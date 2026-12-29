@@ -41,33 +41,44 @@ const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: 
       <div id="skate-viewport" class="skate-viewport" aria-label="PS1 Skate Game"></div>
       <canvas id="skate-gesture-canvas" class="skate-gesture-canvas" aria-hidden="true"></canvas>
 
-      <div id="skate-hud" class="skate-hud" hidden></div>
-      <div id="skate-toast" class="skate-toast" aria-live="polite" hidden></div>
+      <div id="skate-ui-layer" class="skate-ui-layer">
+        <div id="skate-hud" class="skate-hud" hidden></div>
+        <div id="skate-toast" class="skate-toast" aria-live="polite" hidden></div>
 
-      <div id="skate-start-screen" class="skate-overlay skate-start-screen" hidden></div>
-      <div id="skate-loading-screen" class="skate-overlay skate-loading-screen" role="status" aria-live="polite"></div>
-      <div id="skate-countdown" class="skate-countdown" aria-live="assertive" hidden></div>
-      <div id="skate-complete-screen" class="skate-overlay skate-complete-screen" hidden></div>
+        <div id="skate-start-screen" class="skate-overlay skate-start-screen" hidden></div>
+        <div id="skate-loading-screen" class="skate-overlay skate-loading-screen" role="status" aria-live="polite"></div>
+        <div id="skate-countdown" class="skate-countdown" aria-live="assertive" hidden></div>
+        <div id="skate-complete-screen" class="skate-overlay skate-complete-screen" hidden></div>
 
-      <dialog id="skate-pause-dialog" class="skate-dialog" closedby="any" aria-labelledby="skate-pause-title">
-        <div class="skate-dialog-inner">
-          <h1 id="skate-pause-title" class="skate-dialog-title">Paused</h1>
-          <div class="skate-dialog-actions">
-            <button type="button" class="skate-pill skate-pill--solid" data-pause-action="resume" autofocus>
-              Resume
-            </button>
-            <button type="button" class="skate-pill" data-pause-action="restart">
-              Restart
-            </button>
-            <button type="button" class="skate-pill" data-pause-action="toggle-ps1" aria-pressed="true">
-              PS1 FX: On
-            </button>
-            <button type="button" class="skate-pill" data-pause-action="menu">
-              Back to menu
-            </button>
+        <div
+          id="skate-pause-dialog"
+          class="skate-overlay skate-pause-screen"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="skate-pause-title"
+          hidden
+        >
+          <div class="skate-dialog">
+            <div class="skate-dialog-inner">
+              <h1 id="skate-pause-title" class="skate-dialog-title">Paused</h1>
+              <div class="skate-dialog-actions">
+                <button type="button" class="skate-pill skate-pill--solid" data-pause-action="resume">
+                  Resume
+                </button>
+                <button type="button" class="skate-pill" data-pause-action="restart">
+                  Restart
+                </button>
+                <button type="button" class="skate-pill" data-pause-action="toggle-ps1" aria-pressed="true">
+                  PS1 FX: On
+                </button>
+                <button type="button" class="skate-pill" data-pause-action="menu">
+                  Back to menu
+                </button>
+              </div>
+            </div>
           </div>
         </div>
-      </dialog>
+      </div>
     </main>
 
     <script>

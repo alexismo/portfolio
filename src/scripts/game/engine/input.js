@@ -336,6 +336,7 @@ export function createInputController(
       setInputSource("touch");
     }
     if (mode !== "gameplay") return;
+    if (e.target?.closest?.('button, a, [role="radio"], dialog, [role="dialog"]')) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     if (activePointer !== null) return;
     activePointer = {

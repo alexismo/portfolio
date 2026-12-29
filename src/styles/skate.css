@@ -73,10 +73,36 @@ body,
 .skate-gesture-canvas {
   position: absolute;
   inset: 0;
-  z-index: 15;
+  z-index: 25;
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+.skate-ui-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+}
+
+.skate-ui-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: auto;
+}
+
+.skate-app[data-html-in-canvas="true"] .skate-ui-layer {
+  position: relative;
+  inset: auto;
+  display: block;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .skate-overlay {
@@ -111,27 +137,29 @@ body,
 
 /* THPS chamfered metallic buttons */
 .skate-pill {
+  position: relative;
   appearance: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.8rem;
-  min-height: 44px;
-  padding: 10px 20px;
+  min-height: 62px;
+  padding: 12px 28px;
   border-radius: 3px;
   border: 2px solid var(--thps-steel-light);
   background: linear-gradient(180deg, #273140 0%, #121721 55%, #0c1017 100%);
   color: var(--white);
   font-family: var(--ff);
-  font-size: 1.5rem;
-  font-variation-settings: var(--ff-bold);
-  letter-spacing: 0.04em;
+  font-size: clamp(2.2rem, 3.2vw, 3.0rem);
+  font-variation-settings: var(--ff-heavy);
+  letter-spacing: 0.05em;
   text-transform: uppercase;
   line-height: 1.1;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   transform: skewX(-8deg);
+  text-shadow: 2px 2px 0 #000;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.25),
     3px 3px 0 #000,
@@ -175,6 +203,77 @@ body,
   box-shadow:
     0 0 0 2px #000,
     0 0 18px rgb(255 212 59 / 0.45);
+  @media (prefers-reduced-motion: no-preference) {
+    animation: thps-focus-float 1.7s ease-in-out infinite;
+  }
+}
+
+.thps-carousel-frame:has(.thps-city-card:focus-visible),
+.skate-app[data-focus-nav="true"] .thps-carousel-frame:has(.thps-city-card:focus) {
+  @media (prefers-reduced-motion: no-preference) {
+    animation-name: thps-focus-card-float;
+  }
+}
+
+.skate-pill:focus-visible::after,
+.skate-skin-chip:focus-visible::after,
+.thps-drop-in-btn:focus-visible::after,
+.skate-app[data-focus-nav="true"] .skate-pill:focus::after,
+.skate-app[data-focus-nav="true"] .skate-skin-chip:focus::after,
+.skate-app[data-focus-nav="true"] .thps-drop-in-btn:focus::after,
+.thps-carousel-frame:has(.thps-city-card:focus-visible)::after,
+.skate-app[data-focus-nav="true"] .thps-carousel-frame:has(.thps-city-card:focus)::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 5px;
+  border: 2px solid var(--thps-gold);
+  box-shadow: 0 0 16px rgb(255 212 59 / 0.72);
+  opacity: 0.25;
+  pointer-events: none;
+  @media (prefers-reduced-motion: no-preference) {
+    animation: thps-focus-halo 1.7s ease-in-out infinite;
+  }
+}
+
+.skate-pill:active,
+.skate-skin-chip:active,
+.thps-drop-in-btn:active {
+  animation: none;
+}
+
+@keyframes thps-focus-float {
+  0%,
+  100% {
+    scale: 1;
+    translate: 0 0;
+  }
+  50% {
+    scale: 1.028;
+    translate: 0 -2px;
+  }
+}
+
+@keyframes thps-focus-card-float {
+  0%,
+  100% {
+    scale: 1;
+    translate: 0 0;
+  }
+  50% {
+    scale: 1.015;
+    translate: 0 -1px;
+  }
+}
+
+@keyframes thps-focus-halo {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.85;
+  }
 }
 
 .thps-city-card:focus-visible,
@@ -200,23 +299,24 @@ body,
 }
 
 .skate-pill--compact {
-  min-height: 44px;
-  padding: 8px 16px;
-  font-size: 1.35rem;
+  min-height: 60px;
+  padding: 11px 24px;
+  font-size: clamp(2.2rem, 3.2vw, 3.0rem);
+  letter-spacing: 0.06em;
 }
 
 .skate-pill--icon {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 12px;
-  font-size: 1.45rem;
+  min-width: 60px;
+  min-height: 60px;
+  padding: 0 16px;
+  font-size: 2.6rem;
 }
 
 .skate-pill--wide {
   width: 100%;
   max-width: 600px;
-  min-height: 50px;
-  font-size: 1.7rem;
+  min-height: 66px;
+  font-size: clamp(2.3rem, 3.4vw, 3.1rem);
 }
 
 /* Loading screen */
@@ -234,11 +334,12 @@ body,
     ),
     radial-gradient(circle at 50% 40%, #1d2533 0%, #0d1118 65%, #07090d 100%);
   z-index: 40;
+  pointer-events: auto;
 }
 
 .skate-loading-card {
-  width: min(100%, 440px);
-  padding: 2.2rem 2.4rem;
+  width: min(100%, 600px);
+  padding: 2.6rem 3.0rem;
   border: 3px solid var(--thps-steel-light);
   border-radius: 3px;
   background: linear-gradient(180deg, rgb(22 28 40 / 0.94) 0%, rgb(11 14 20 / 0.96) 100%);
@@ -248,12 +349,12 @@ body,
     0 20px 50px rgb(0 0 0 / 0.72);
   display: flex;
   flex-direction: column;
-  gap: 1.2rem;
+  gap: 1.5rem;
 }
 
 .skate-loading-title {
   margin: 0;
-  font-size: clamp(2.1rem, 4.4vw, 2.7rem);
+  font-size: clamp(3.2rem, 5.8vw, 4.4rem);
   font-variation-settings: var(--ff-heavy);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -268,7 +369,7 @@ body,
 
 .skate-progress-track {
   width: 100%;
-  height: 18px;
+  height: 26px;
   padding: 2px;
   border: 2px solid var(--thps-steel-light);
   background: #06080c;
@@ -294,8 +395,10 @@ body,
   align-items: baseline;
   justify-content: space-between;
   gap: 1rem;
-  font-size: 1.4rem;
+  font-size: clamp(2.1rem, 3.1vw, 2.8rem);
+  font-variation-settings: var(--ff-bold);
   color: rgb(255 255 255 / 0.85);
+  text-shadow: 2px 2px 0 #000;
 }
 
 .skate-loading-pct {
@@ -307,7 +410,7 @@ body,
 
 .skate-loading-error {
   margin: 0.4rem 0 0;
-  font-size: 1.5rem;
+  font-size: clamp(2.05rem, 3vw, 2.6rem);
   color: rgb(255 255 255 / 0.9);
 }
 
@@ -339,7 +442,7 @@ body,
 
 .thps-wordmark {
   display: inline-block;
-  font-size: clamp(2.8rem, 6vw, 4.2rem);
+  font-size: clamp(4.4rem, 8vw, 6.8rem);
   font-variation-settings: var(--ff-heavy);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -363,7 +466,7 @@ body,
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 1.3rem;
+  gap: 1.2rem;
   width: 100%;
   pointer-events: auto;
 }
@@ -374,7 +477,7 @@ body,
   display: flex;
   align-items: center;
   justify-content: center;
-  width: min(100%, 492px);
+  width: min(100%, 660px);
 }
 
 .thps-carousel-frame {
@@ -404,8 +507,8 @@ body,
   display: block;
   width: 100%;
   aspect-ratio: 7 / 3;
-  min-height: 118px;
-  max-height: 186px;
+  min-height: 136px;
+  max-height: clamp(136px, 23vh, 224px);
   padding: 0;
   border: 0;
   background: #05070b;
@@ -488,7 +591,7 @@ body,
   left: clamp(14px, 4vw, 24px);
   bottom: clamp(10px, 2.5vw, 15px);
   font-family: var(--ff);
-  font-size: clamp(2.4rem, 6vw, 3.6rem);
+  font-size: clamp(3.6rem, 7.5vw, 5.6rem);
   font-variation-settings: var(--ff-heavy);
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -517,16 +620,16 @@ body,
 }
 
 .thps-city-pip {
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid #000;
+  width: 13px;
+  height: 13px;
+  border: 2px solid #000;
   background: rgb(180 200 220 / 0.38);
   transform: skewX(-14deg);
   transition: width 140ms ease, background-color 140ms ease;
 }
 
 .thps-city-pip.is-active {
-  width: 24px;
+  width: 34px;
   background: linear-gradient(180deg, var(--thps-gold) 0%, var(--thps-orange) 100%);
   box-shadow: 0 0 8px rgb(255 138 43 / 0.85);
 }
@@ -536,8 +639,8 @@ body,
   z-index: 4;
   appearance: none;
   flex: 0 0 auto;
-  width: 48px;
-  height: 58px;
+  width: 64px;
+  height: 78px;
   padding: 2px;
   border: 0;
   background: transparent;
@@ -549,11 +652,11 @@ body,
 }
 
 .thps-carousel-arrow--prev {
-  margin-right: -18px;
+  margin-right: -22px;
 }
 
 .thps-carousel-arrow--next {
-  margin-left: -18px;
+  margin-left: -22px;
 }
 
 .thps-carousel-arrow svg {
@@ -582,25 +685,27 @@ body,
 }
 
 .skate-skin-chip {
+  position: relative;
   appearance: none;
   display: inline-flex;
   align-items: center;
-  gap: 0.9rem;
-  min-height: 44px;
-  padding: 4px 16px 4px 4px;
+  gap: 1.3rem;
+  min-height: 66px;
+  padding: 6px 26px 6px 8px;
   border-radius: 3px;
   border: 2px solid var(--thps-steel-light);
   background: linear-gradient(180deg, rgb(32 41 56 / 0.9) 0%, rgb(14 18 26 / 0.92) 100%);
   color: var(--white);
   font-family: var(--ff);
-  font-size: 1.45rem;
-  font-variation-settings: var(--ff-bold);
-  letter-spacing: 0.04em;
+  font-size: clamp(2.3rem, 3.4vw, 3.1rem);
+  font-variation-settings: var(--ff-heavy);
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   line-height: 1.1;
   white-space: nowrap;
   cursor: pointer;
   transform: skewX(-8deg);
+  text-shadow: 2px 2px 0 #000;
   box-shadow:
     inset 0 1px 0 rgb(255 255 255 / 0.22),
     3px 3px 0 #000;
@@ -634,13 +739,13 @@ body,
 }
 
 .skate-skin-thumb {
-  width: 34px;
-  height: 34px;
+  width: 54px;
+  height: 54px;
   border-radius: 2px;
   overflow: hidden;
   background: #14161b;
   flex-shrink: 0;
-  border: 1.5px solid rgb(255 255 255 / 0.45);
+  border: 2px solid rgb(255 255 255 / 0.55);
 }
 
 .skate-skin-chip[aria-pressed="true"] .skate-skin-thumb {
@@ -663,9 +768,9 @@ body,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: min(100%, 360px);
-  min-height: 60px;
-  padding: 10px 32px;
+  width: min(100%, 490px);
+  min-height: 80px;
+  padding: 14px 42px;
   border: 3px solid var(--white);
   border-radius: 3px;
   background:
@@ -701,7 +806,7 @@ body,
 
 .thps-drop-in-text {
   font-family: var(--ff);
-  font-size: clamp(2.5rem, 6.2vw, 3.4rem);
+  font-size: clamp(3.8rem, 7.6vw, 5.4rem);
   font-variation-settings: var(--ff-heavy);
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -795,7 +900,7 @@ body,
 }
 
 .skate-hud-score {
-  font-size: clamp(2.2rem, 5vw, 3.2rem);
+  font-size: clamp(3.6rem, 6.5vw, 5.4rem);
   font-variation-settings: var(--ff-heavy);
   font-variant-numeric: tabular-nums;
   line-height: 0.96;
@@ -808,14 +913,16 @@ body,
 }
 
 .skate-hud-sub {
-  font-size: 1.25rem;
-  font-variation-settings: var(--ff-bold);
+  font-size: clamp(2.1rem, 3.1vw, 2.85rem);
+  font-variation-settings: var(--ff-heavy);
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.05em;
   color: var(--white);
   transform: skewX(-8deg);
   transform-origin: left center;
-  text-shadow: 2px 2px 0 #000;
+  text-shadow:
+    2px 2px 0 #000,
+    -1px -1px 0 #000;
   white-space: nowrap;
 }
 
@@ -824,21 +931,21 @@ body,
   flex-wrap: nowrap;
   align-items: center;
   justify-content: center;
-  gap: 0.3rem;
+  gap: 0.35rem;
   padding-top: 2px;
 }
 
 .skate-word-slot {
   display: inline-grid;
   place-items: center;
-  min-width: 1.85rem;
-  height: 2.3rem;
+  min-width: clamp(2.7rem, 3.5vw, 4.0rem);
+  height: clamp(3.4rem, 4.4vw, 4.8rem);
   padding-inline: 0.25rem;
   border-radius: 2px;
   border: 2px solid rgb(166 189 212 / 0.55);
-  background: rgb(8 10 15 / 0.68);
-  color: rgb(255 255 255 / 0.48);
-  font-size: 1.2rem;
+  background: rgb(8 10 15 / 0.82);
+  color: rgb(255 255 255 / 0.72);
+  font-size: clamp(2.05rem, 2.9vw, 2.95rem);
   font-variation-settings: var(--ff-heavy);
   line-height: 1;
   transform: skewX(-10deg);
@@ -865,16 +972,18 @@ body,
 .skate-hud-badge {
   display: inline-flex;
   align-items: center;
-  min-height: 34px;
-  padding: 3px 11px;
+  min-height: 56px;
+  padding: 6px 18px;
   border-radius: 2px;
   border: 2px solid var(--thps-steel-light);
   background: linear-gradient(180deg, #26303f 0%, #10141d 100%);
   color: var(--white);
-  font-size: 1.3rem;
+  font-size: clamp(2.15rem, 3.1vw, 2.9rem);
   font-variation-settings: var(--ff-heavy);
   font-variant-numeric: tabular-nums;
+  letter-spacing: 0.05em;
   transform: skewX(-8deg);
+  text-shadow: 2px 2px 0 #000;
   box-shadow: 2px 2px 0 #000;
   white-space: nowrap;
 }
@@ -888,16 +997,16 @@ body,
 /* Transient callout banner */
 .skate-toast {
   position: absolute;
-  top: clamp(74px, 14vh, 118px);
+  top: clamp(106px, 17vh, 152px);
   left: 50%;
   translate: -50% 0;
   z-index: 19;
-  padding: 7px 22px;
+  padding: 11px 30px;
   border-radius: 2px;
   border: 2.5px solid var(--white);
   background: linear-gradient(180deg, var(--thps-gold) 0%, #f59f00 100%);
   color: #090b10;
-  font-size: 1.6rem;
+  font-size: clamp(2.6rem, 4.2vw, 3.6rem);
   font-variation-settings: var(--ff-heavy);
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -917,13 +1026,14 @@ body,
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   z-index: 30;
+  pointer-events: auto;
 }
 
 .skate-complete-card {
-  width: min(100%, 460px);
+  width: min(100%, 640px);
   max-height: 100%;
   overflow-y: auto;
-  padding: clamp(2.0rem, 4vw, 3.0rem);
+  padding: clamp(2.2rem, 4vw, 3.4rem);
   border-radius: 3px;
   border: 3px solid var(--thps-steel-light);
   background: linear-gradient(180deg, rgb(22 28 40 / 0.96) 0%, rgb(10 13 18 / 0.98) 100%);
@@ -933,12 +1043,12 @@ body,
     0 24px 60px rgb(0 0 0 / 0.8);
   display: flex;
   flex-direction: column;
-  gap: 1.6rem;
+  gap: 1.8rem;
 }
 
 .skate-complete-title {
   margin: 0;
-  font-size: clamp(2.4rem, 5.5vw, 3.2rem);
+  font-size: clamp(3.4rem, 6.5vw, 4.8rem);
   font-variation-settings: var(--ff-heavy);
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -953,15 +1063,16 @@ body,
 .skate-complete-stats {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: 0.85rem 1.4rem;
-  font-size: 1.55rem;
+  gap: 1.0rem 2.0rem;
+  font-size: clamp(2.05rem, 3.6vw, 2.95rem);
 }
 
 .skate-complete-stats dt {
   color: var(--thps-steel-light);
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-variation-settings: var(--ff-semi);
+  font-variation-settings: var(--ff-bold);
+  text-shadow: 2px 2px 0 #000;
   white-space: nowrap;
 }
 
@@ -978,17 +1089,23 @@ body,
 .skate-complete-actions {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 1.2rem;
   align-items: center;
 }
 
-/* Native <dialog> pause modal */
-dialog.skate-dialog {
-  width: min(calc(100vw - 2.4rem), 420px);
-  max-width: none;
-  max-height: none;
-  margin: auto;
-  padding: 0;
+/* In-layer pause menu overlay (rendered through HTML-in-Canvas PS1 shader) */
+.skate-pause-screen {
+  justify-content: center;
+  align-items: center;
+  background: rgb(5 6 10 / 0.78);
+  z-index: 35;
+  pointer-events: auto;
+}
+
+.skate-dialog {
+  width: min(100%, 560px);
+  max-height: 100%;
+  overflow-y: auto;
   border: 3px solid var(--thps-steel-light);
   border-radius: 3px;
   background: linear-gradient(180deg, rgb(22 28 40 / 0.98) 0%, rgb(10 13 18 / 0.99) 100%);
@@ -999,33 +1116,17 @@ dialog.skate-dialog {
     0 30px 90px rgb(0 0 0 / 0.8);
 }
 
-dialog.skate-dialog[open] {
-  display: flex;
-}
-
-dialog.skate-dialog:modal {
-  overscroll-behavior: contain;
-}
-
-dialog.skate-dialog::backdrop {
-  overflow: hidden;
-  overscroll-behavior: contain;
-  background: rgb(5 6 10 / 0.8);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-
 .skate-dialog-inner {
   width: 100%;
-  padding: 2.4rem;
+  padding: clamp(2.2rem, 4vw, 3.4rem);
   display: flex;
   flex-direction: column;
-  gap: 1.8rem;
+  gap: 2.0rem;
 }
 
 .skate-dialog-title {
   margin: 0;
-  font-size: 2.8rem;
+  font-size: clamp(3.4rem, 6.2vw, 4.8rem);
   font-variation-settings: var(--ff-heavy);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1040,10 +1141,38 @@ dialog.skate-dialog::backdrop {
 .skate-dialog-actions {
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 1.3rem;
 }
 
 @media (max-width: 520px) {
+  .thps-wordmark {
+    font-size: 3.8rem;
+  }
+
+  .skate-pill {
+    min-height: 54px;
+    padding: 10px 20px;
+    font-size: 2.0rem;
+  }
+
+  .skate-pill--compact {
+    min-height: 50px;
+    padding: 8px 14px;
+    font-size: 1.95rem;
+  }
+
+  .skate-pill--icon {
+    min-width: 52px;
+    min-height: 52px;
+    padding: 0 12px;
+    font-size: 2.2rem;
+  }
+
+  .skate-pill--wide {
+    min-height: 56px;
+    font-size: 2.1rem;
+  }
+
   .skate-hud-bar {
     grid-template-columns: 1fr auto;
     grid-template-areas:
@@ -1060,41 +1189,66 @@ dialog.skate-dialog::backdrop {
     grid-area: right;
   }
 
+  .skate-hud-badge {
+    min-height: 48px;
+    padding: 4px 12px;
+    font-size: 1.95rem;
+  }
+
   .skate-hud-word {
     grid-area: word;
     justify-content: center;
+    gap: 0.25rem;
   }
 
   .skate-word-slot {
-    min-width: 1.9rem;
-    height: 2.2rem;
-    font-size: 1.15rem;
+    min-width: 2.6rem;
+    height: 3.3rem;
+    font-size: 1.95rem;
   }
 
   .skate-start-bottom {
     gap: 1.1rem;
   }
 
+  .skate-skin-chip {
+    min-height: 54px;
+    padding: 5px 16px 5px 6px;
+    font-size: 2.05rem;
+    gap: 0.9rem;
+  }
+
+  .skate-skin-thumb {
+    width: 42px;
+    height: 42px;
+  }
+
   .thps-city-card {
-    min-height: 108px;
+    min-height: 122px;
+    max-height: 168px;
   }
 
   .thps-carousel-arrow {
-    width: 44px;
-    height: 52px;
+    width: 52px;
+    height: 64px;
   }
 
   .thps-carousel-arrow--prev {
-    margin-right: -14px;
+    margin-right: -18px;
   }
 
   .thps-carousel-arrow--next {
-    margin-left: -14px;
+    margin-left: -18px;
   }
 
   .thps-drop-in-btn {
-    min-height: 54px;
-    width: min(100%, 300px);
+    min-height: 64px;
+    width: min(100%, 340px);
+  }
+
+  .skate-complete-stats {
+    font-size: 1.9rem;
+    gap: 0.85rem 1.2rem;
   }
 }
 
