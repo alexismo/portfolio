@@ -1377,6 +1377,7 @@ def set_leg_ik_pose(
     foot_pitch_deg=0.0,
     foot_yaw_deg=0.0,
     toe_bend_deg=0.0,
+    foot_roll_deg=0.0,
 ):
     """Apply analytical 2-bone leg IK so foot stays planted accurately on ground."""
     pb_ul = arm_obj.pose.bones[f"UpperLeg.{side}"]
@@ -1404,11 +1405,11 @@ def set_leg_ik_pose(
     ll_wrot = align_vec_mat(ll_rest, ll_vec)
     pose_bone_world_delta(pb_ll, rest_mats, ll_wrot, ul_wrot)
 
-    # Keep foot flat (or pitched for toe-tap!) in world space
-    ft_wrot = euler_mat(foot_pitch_deg, 0.0, foot_yaw_deg)
+    # Keep foot flat (or pitched/rolled to match tilted skateboard deck) in world space
+    ft_wrot = euler_mat(foot_pitch_deg, foot_roll_deg, foot_yaw_deg)
     pose_bone_world_delta(pb_ft, rest_mats, ft_wrot, ll_wrot)
 
-    to_wrot = euler_mat(foot_pitch_deg + toe_bend_deg, 0.0, foot_yaw_deg)
+    to_wrot = euler_mat(foot_pitch_deg + toe_bend_deg, foot_roll_deg, foot_yaw_deg)
     pose_bone_world_delta(pb_to, rest_mats, to_wrot, ft_wrot)
 
 
@@ -1459,9 +1460,11 @@ def apply_pose(arm_obj, rest_mats, rest_heads, rest_tails, params):
     fy_R = params.get("foot_yaw_R", 0.0)
     tb_L = params.get("toe_bend_L", 0.0)
     tb_R = params.get("toe_bend_R", 0.0)
+    fr_L = params.get("foot_roll_L", 0.0)
+    fr_R = params.get("foot_roll_R", 0.0)
 
-    set_leg_ik_pose(arm_obj, rest_mats, rest_heads, rest_tails, "L", hips_loc, hips_wrot, foot_L, pole_L, fp_L, fy_L, tb_L)
-    set_leg_ik_pose(arm_obj, rest_mats, rest_heads, rest_tails, "R", hips_loc, hips_wrot, foot_R, pole_R, fp_R, fy_R, tb_R)
+    set_leg_ik_pose(arm_obj, rest_mats, rest_heads, rest_tails, "L", hips_loc, hips_wrot, foot_L, pole_L, fp_L, fy_L, tb_L, fr_L)
+    set_leg_ik_pose(arm_obj, rest_mats, rest_heads, rest_tails, "R", hips_loc, hips_wrot, foot_R, pole_R, fp_R, fy_R, tb_R, fr_R)
 
 
 def keyframe_all_bones(arm_obj, frame):

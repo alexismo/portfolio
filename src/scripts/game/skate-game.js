@@ -14,6 +14,7 @@ import { createTrackStreamer, prepareLevelTemplates } from "./levels/track-strea
 import { LEVELS, LEVEL_BY_ID } from "./levels/level-registry.js";
 import { createLevelGenClient } from "./levels/level-gen-client.js";
 import { TRICK_BY_ID, AIR_TRICK_IDS } from "./tricks/trick-registry.js";
+import { GRIND_TRICK_BY_ID, GRIND_TRICK_IDS } from "./tricks/grind-registry.js";
 import { createTrickBag } from "./tricks/trick-bag.js";
 import { createGestureOverlay } from "./tricks/gesture-overlay.js";
 import { createGestureRecognizer } from "./tricks/gesture-recognizer.js";
@@ -127,6 +128,7 @@ export async function initSkateGame() {
   let heroRequestId = 0;
   let lastBellAtMs = 0;
   const trickBag = createTrickBag(AIR_TRICK_IDS);
+  const grindBag = createTrickBag(GRIND_TRICK_IDS);
   const levelGen = createLevelGenClient();
 
   let state = "boot-loading";
@@ -149,6 +151,84 @@ export async function initSkateGame() {
   let sliderBalanceInput = 0;
   let sliderPointerId = null;
 
+  // Relative offset chase + dramatic low-angle trick & grind camera state
+  const camState = {
+    offX: 0,
+    offY: 3.05,
+    offZ: 6.4,
+    lookX: 0,
+    lookY: 1.05,
+    lookZ: -5.2,
+    roll: 0,
+    initialized: false,
+  };
+  const trickCam = {
+    mode: "none", // "none" | "stage1" | "stage1-pop" | "stage2" | "stage2-showcase"
+    side: 1,
+    toggle: 1,
+    elapsed: 0,
+    holdTimer: 0,
+    landLinger: -1,
+  };
+  const grindCam = {
+    active: false,
+    side: 1,
+    toggle: 1,
+    elapsed: 0,
+    linger: 0,
+    profile: null,
+  };
+
+  const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+
+  const pickSafeSide = (laneIndex, flipCenter = false) => {
+    if (laneIndex === 2) return -1;
+    if (laneIndex === 0) return 1;
+    if (flipCenter || trickCam.mode === "none") trickCam.toggle *= -1;
+    return trickCam.toggle;
+  };
+
+  const pickGrindCameraSide = (laneIndex, profile) => {
+    if (laneIndex === 2) return -1;
+    if (laneIndex === 0) return 1;
+    if (profile?.preferredSide) return profile.preferredSide;
+    grindCam.toggle *= -1;
+    return grindCam.toggle;
+  };
+
+  const resetTrickCamera = () => {
+    trickCam.mode = "none";
+    trickCam.elapsed = 0;
+    trickCam.holdTimer = 0;
+    trickCam.landLinger = -1;
+  };
+
+  const resetGrindCamera = () => {
+    grindCam.active = false;
+    grindCam.elapsed = 0;
+    grindCam.linger = 0;
+    grindCam.profile = null;
+  };
+
+  const snapChaseCamera = () => {
+    camState.initialized = false;
+    resetTrickCamera();
+    resetGrindCamera();
+  };
+
+  /**
+   * Peek the next rail trick from the shuffle-bag ("bag of marbles") and prime
+   * its skeletal animation before the skater arrives at the next rail.
+   */
+  const primeNextGrind = () => {
+    const nextId = grindBag.peek();
+    const nextTrick = GRIND_TRICK_BY_ID[nextId] || GRIND_TRICK_BY_ID["50-50"];
+    skater?.primeGrind(nextTrick);
+    return nextTrick;
+  };
+
   const hideGrindUi = () => {
     if (balanceMeterEl) {
       balanceMeterEl.hidden = true;
@@ -161,11 +241,11 @@ export async function initSkateGame() {
     if (balanceThumbEl) balanceThumbEl.style.left = "50%";
     sliderBalanceInput = 0;
     sliderPointerId = null;
-    audio.updateGrind({ active: false, speed: 0 });
+    audio.updateGrind({ active: false, speed: 0, isSlide: false });
     uiCanvas.markDirty();
   };
 
-  const syncGrindUi = (balance, danger, grindPts) => {
+  const syncGrindUi = (balance, danger, grindPts, label = "GRIND") => {
     if (balanceArrowEl) {
       const deg = (balance * 48).toFixed(1);
       balanceArrowEl.setAttribute("transform", `rotate(${deg} 110 156)`);
@@ -174,7 +254,7 @@ export async function initSkateGame() {
       balanceMeterEl.classList.toggle("is-danger", Boolean(danger));
     }
     if (balanceLabelEl) {
-      balanceLabelEl.textContent = `GRIND +${Math.floor(grindPts).toLocaleString("en-US")}`;
+      balanceLabelEl.textContent = `${label} +${Math.floor(grindPts).toLocaleString("en-US")}`;
     }
     uiCanvas.markDirty();
   };
@@ -211,18 +291,30 @@ export async function initSkateGame() {
   window.addEventListener("pointerup", onSliderUp);
   window.addEventListener("pointercancel", onSliderUp);
 
-  const startRailGrind = (rail) => {
+  const startRailGrind = (rail, overrideTrickId = null) => {
     if (!skater || !track || !rail) return;
     if (kickerCtx) cancelKickerSlowMo(true);
+    const trickId =
+      overrideTrickId && GRIND_TRICK_BY_ID[overrideTrickId]
+        ? overrideTrickId
+        : grindBag.draw();
+    const trick = GRIND_TRICK_BY_ID[trickId] || GRIND_TRICK_BY_ID["50-50"];
     const groundY = track.getGroundHeight(skater.getState().z);
-    skater.startGrind(rail, groundY);
+    skater.startGrind(rail, groundY, trick);
     const balState = createGrindBalanceState();
     grindCtx = {
       rail,
+      trick,
       balState,
       points: 0,
       labelTimer: 0,
     };
+    grindCam.active = true;
+    grindCam.elapsed = 0;
+    grindCam.linger = 0;
+    grindCam.profile = trick.camera;
+    grindCam.side = pickGrindCameraSide(rail.lane ?? skater.getState().laneIndex ?? 1, trick.camera);
+
     if (balanceMeterEl) balanceMeterEl.hidden = false;
     if (balanceSliderEl) {
       const showSlider =
@@ -232,17 +324,20 @@ export async function initSkateGame() {
     }
     audio.play("grind-lock", { bus: "world", volume: 0.9 });
     navigator.vibrate?.(18);
-    syncGrindUi(balState.balance, false, 0);
+    syncGrindUi(balState.balance, false, 0, trick.shortLabel);
+    showToast(trick.shortLabel, 850);
   };
 
   const endRailGrind = (reason) => {
     if (!grindCtx) return;
     const pts = Math.floor(grindCtx.points);
     const balSide = Math.sign(grindCtx.balState.balance || 1);
+    const trick = grindCtx.trick || GRIND_TRICK_BY_ID["50-50"];
     grindCtx = null;
     hideGrindUi();
 
     if (reason === "bail") {
+      resetGrindCamera();
       skater?.bailFromGrind(balSide);
       combo = 1;
       stumbles += 1;
@@ -250,68 +345,30 @@ export async function initSkateGame() {
       navigator.vibrate?.([30, 40, 24]);
       showToast("BAILED!", 950);
     } else if (reason === "complete") {
+      grindCam.active = false;
+      grindCam.linger = 0.28;
       skater?.finishGrind();
-      const bonus = 300 * combo;
+      const bonus = trick.basePoints * combo;
       score += bonus;
       tricksLanded += 1;
       combo = Math.min(20, combo + 1);
       maxCombo = Math.max(maxCombo, combo);
       audio.play("trick-combo-chime", { bus: "ui", volume: 0.8 });
       audio.play("skate-land", { bus: "world", volume: 0.72 });
-      showToast(`GRIND LANDED! +${pts + bonus}`, 1100);
+      showToast(`${trick.shortLabel}! +${pts + bonus}`, 1150);
     } else if (reason === "ollie") {
+      grindCam.active = false;
+      grindCam.linger = 0.22;
       skater?.ollieOffGrind();
-      const bonus = 150 * combo;
+      const bonus = Math.round(trick.basePoints * 0.5) * combo;
       score += bonus;
       tricksLanded += 1;
       combo = Math.min(20, combo + 1);
       maxCombo = Math.max(maxCombo, combo);
       audio.play("skate-hop", { bus: "world", volume: 0.82 });
-      showToast(`GRIND +${pts + bonus}`, 850);
+      showToast(`${trick.shortLabel} +${pts + bonus}`, 900);
     }
-  };
-
-  // Relative offset chase + dramatic low-angle trick camera state
-  const camState = {
-    offX: 0,
-    offY: 3.05,
-    offZ: 6.4,
-    lookX: 0,
-    lookY: 1.05,
-    lookZ: -5.2,
-    roll: 0,
-    initialized: false,
-  };
-  const trickCam = {
-    mode: "none", // "none" | "stage1" | "stage1-pop" | "stage2" | "stage2-showcase"
-    side: 1,
-    toggle: 1,
-    elapsed: 0,
-    holdTimer: 0,
-    landLinger: -1,
-  };
-
-  const prefersReducedMotion = () =>
-    typeof window !== "undefined" &&
-    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-
-  const pickSafeSide = (laneIndex, flipCenter = false) => {
-    if (laneIndex === 2) return -1;
-    if (laneIndex === 0) return 1;
-    if (flipCenter || trickCam.mode === "none") trickCam.toggle *= -1;
-    return trickCam.toggle;
-  };
-
-  const resetTrickCamera = () => {
-    trickCam.mode = "none";
-    trickCam.elapsed = 0;
-    trickCam.holdTimer = 0;
-    trickCam.landLinger = -1;
-  };
-
-  const snapChaseCamera = () => {
-    camState.initialized = false;
-    resetTrickCamera();
+    primeNextGrind();
   };
 
   // HUD refs
@@ -1286,10 +1343,12 @@ export async function initSkateGame() {
   const beginCountdown = () => {
     track?.reset();
     collectibles?.reset();
+    grindBag.reset();
     snapChaseCamera();
     skater?.startIntro({
       groundY: track ? track.getGroundHeight(11.5) : 0,
     });
+    primeNextGrind();
     score = 0;
     distance = 0;
     combo = 1;
@@ -1315,6 +1374,7 @@ export async function initSkateGame() {
   const startLevelRun = async (levelDef) => {
     cancelKickerSlowMo(true);
     grindCtx = null;
+    resetGrindCamera();
     hideGrindUi();
     if (loader.hasCached(levelDef.landmarksUrl)) {
       mountLevel(levelDef, loader.getCached(levelDef.landmarksUrl));
@@ -1347,6 +1407,7 @@ export async function initSkateGame() {
   const goToStartScreen = () => {
     cancelKickerSlowMo(true);
     grindCtx = null;
+    resetGrindCamera();
     hideGrindUi();
     snapChaseCamera();
     disposeActiveLevel();
@@ -1535,18 +1596,53 @@ export async function initSkateGame() {
           const steer = Math.max(-1, Math.min(1, input.getBalanceInput() + sliderBalanceInput));
           const res = stepGrindBalance(grindCtx.balState, steer, simDt);
           skater.setGrindBalance(res.balance);
-          const tickPts = 180 * simDt * combo;
+          const tickRate = grindCtx.trick?.tickRate || 180;
+          const tickPts = tickRate * simDt * combo;
           grindCtx.points += tickPts;
           score += tickPts;
-          audio.updateGrind({ active: true, speed: s.speed });
-          syncGrindUi(res.balance, res.danger, grindCtx.points);
+          audio.updateGrind({
+            active: true,
+            speed: s.speed,
+            isSlide: Boolean(grindCtx.trick?.isSlide),
+          });
+          syncGrindUi(
+            res.balance,
+            res.danger,
+            grindCtx.points,
+            grindCtx.trick?.shortLabel || "GRIND"
+          );
           if (res.bailed) {
             endRailGrind("bail");
-          } else if (s.z <= grindCtx.rail.endZ) {
+          } else if (s.z <= grindCtx.rail.endZ + 0.35) {
             endRailGrind("complete");
           }
         } else {
-          audio.updateGrind({ active: false, speed: 0 });
+          audio.updateGrind({ active: false, speed: 0, isSlide: false });
+          // Pre-prime the next bag-of-marbles rail trick before the skater reaches an upcoming rail
+          let bestApproachBlend = 0;
+          if ((s.grindCooldown ?? 0) <= 0 && !kickerCtx) {
+            for (const rail of track.getActiveRails()) {
+              if (s.z <= rail.startZ + 18 && s.z >= rail.endZ + 1.5) {
+                primeNextGrind();
+                if (
+                  !s.grounded &&
+                  !s.isKickerAir &&
+                  Math.abs(s.x - rail.x) <= 1.15 &&
+                  s.z <= rail.startZ + 7.5
+                ) {
+                  const gY = track.getGroundHeight(s.z);
+                  const railTop = gY + (rail.height || 0.74);
+                  const distZ = Math.max(0, s.z - rail.startZ);
+                  const zFactor = Math.max(0, Math.min(1, 1 - distZ / 7.0));
+                  const hDist = Math.abs(s.y - railTop);
+                  const hFactor = Math.max(0, Math.min(1, 1 - hDist / 1.8));
+                  const blend = zFactor * 0.55 + hFactor * 0.45;
+                  if (blend > bestApproachBlend) bestApproachBlend = blend;
+                }
+              }
+            }
+          }
+          skater.setGrindApproach(bestApproachBlend);
         }
 
         if (kickerCtx) {
@@ -1583,6 +1679,7 @@ export async function initSkateGame() {
           cancelKickerSlowMo(true);
           if (grindCtx) {
             grindCtx = null;
+            resetGrindCamera();
             hideGrindUi();
           }
           setState("level-finish");
@@ -1668,9 +1765,21 @@ export async function initSkateGame() {
             trickCam.elapsed += realDt;
           }
 
+          if (state !== "running") {
+            resetGrindCamera();
+          } else if (grindCtx) {
+            grindCam.elapsed += realDt;
+          } else if (grindCam.linger > 0) {
+            grindCam.elapsed += realDt;
+            grindCam.linger = Math.max(0, grindCam.linger - realDt);
+            if (grindCam.linger <= 0) grindCam.profile = null;
+          }
+
           const groundY = track ? track.getGroundHeight(s.z) : 0;
           const isStage2 = !inFinish && (kickerCtx?.stage === 2 || trickCam.mode === "stage2-showcase");
           const isStage1 = !inFinish && (kickerCtx?.stage === 1 || trickCam.mode === "stage1-pop");
+          const isGrindCam =
+            !inFinish && !isStage1 && !isStage2 && Boolean(grindCtx || grindCam.linger > 0) && Boolean(grindCam.profile);
 
           let tOffX;
           let tOffY;
@@ -1714,6 +1823,20 @@ export async function initSkateGame() {
             tFov = 36;
             tRoll = reducedMotion ? 0 : -trickCam.side * 0.095;
             damp = 9.5;
+          } else if (isGrindCam) {
+            const p = grindCam.profile;
+            const sweepK = reducedMotion ? 0 : 1 - Math.exp(-grindCam.elapsed * 1.25);
+            const orbit = reducedMotion ? 0 : Math.sin(grindCam.elapsed * 1.6) * 0.14;
+            const balLean = grindCtx ? grindCtx.balState.balance : 0;
+            tOffX = grindCam.side * p.sideX + orbit;
+            tOffY = Math.max(groundY + 0.38 - s.y, p.offY);
+            tOffZ = p.offZ + (p.sweepZ || 0) * sweepK;
+            tLookX = 0;
+            tLookY = p.lookY;
+            tLookZ = p.lookZ;
+            tFov = p.fov;
+            tRoll = reducedMotion ? 0 : -grindCam.side * p.roll - balLean * 0.045;
+            damp = grindCtx ? 8.8 : 5.0;
           } else {
             const aheadY = track ? track.getGroundHeight(s.z - 6.0) : s.y;
             const lookYWorld = Math.max(s.y, aheadY) * 0.55 + Math.min(s.y, aheadY) * 0.45 + 1.05;
@@ -1785,6 +1908,11 @@ export async function initSkateGame() {
         runSeed: activeRunSeed,
         levelGenStatus: levelGen.getStatus(),
         trickBagRemaining: trickBag.remaining(),
+        grindBagRemaining: grindBag.remaining(),
+        primedGrind: s.primedGrindTrick ?? grindBag.peek(),
+        activeGrindTrick: s.activeGrindTrick ?? null,
+        grindPrimeBlend: Number((s.grindPrimeBlend ?? 0).toFixed(2)),
+        grindCamActive: Boolean(grindCtx || grindCam.linger > 0),
         skin: activeSkinId,
         ps1Enabled: gameRenderer.isPS1Enabled(),
         rendererBackend: gameRenderer.getBackend?.() || "webgl2",
@@ -1881,6 +2009,7 @@ export async function initSkateGame() {
           }
         },
       });
+      primeNextGrind();
 
       gameRenderer.setEnvironment(activeLevel.environment);
       audio.setCityAmbience(activeLevel.id);

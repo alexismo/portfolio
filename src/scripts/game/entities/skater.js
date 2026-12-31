@@ -2,6 +2,7 @@ import * as THREE from "three/webgpu";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js?skate-webgpu";
 import { createPS1Material } from "../../ps1/ps1-webgpu.js";
 import { TRICK_BY_ID } from "../tricks/trick-registry.js";
+import { GRIND_TRICK_BY_ID } from "../tricks/grind-registry.js";
 import { LANE_X } from "../constants.js";
 
 export { LANE_X };
@@ -469,12 +470,17 @@ export function createSkater({
   let airTrickBoost = 1;
   let currentLaunchVy = 12.2;
 
-  // Active grind rail state & pooled PS1 sparks
+  // Active grind rail state, pre-grind animation priming, & pooled PS1 sparks
   let grinding = false;
   let activeRail = null;
+  let activeGrindTrick = null;
+  let primedGrindTrick = null;
+  let grindPrimeBlend = 0;
+  let grindApproachClipActive = false;
   let grindBalance = 0;
   let grindCooldown = 0;
   let grindSparkTimer = 0;
+  const primedClipNames = new Set();
   const sparkGeo = new THREE.BoxGeometry(0.055, 0.055, 0.14);
   const sparkMatGold = new THREE.MeshBasicMaterial({ color: 0xffd43b });
   const sparkMatWhite = new THREE.MeshBasicMaterial({ color: 0xfff8dc });
@@ -490,16 +496,20 @@ export function createSkater({
     scene.add(sm);
     sparkPool.push({ mesh: sm, life: 0, maxLife: 0.25, vx: 0, vy: 0, vz: 0 });
   }
-  const emitSpark = (wx, wy, wz) => {
+  const emitSpark = (wx, wy, wz, zOffset = 0.18, isSlide = false) => {
     const slot = sparkPool.find((sp) => sp.life <= 0);
     if (!slot) return;
-    slot.life = 0.16 + Math.random() * 0.14;
+    slot.life = (isSlide ? 0.13 : 0.16) + Math.random() * 0.14;
     slot.maxLife = slot.life;
-    slot.mesh.position.set(wx + (Math.random() - 0.5) * 0.18, wy + 0.02, wz + 0.18);
-    slot.vx = (Math.random() - 0.5) * 2.2 - grindBalance * 1.4;
-    slot.vy = 1.4 + Math.random() * 2.4;
+    slot.mesh.position.set(
+      wx + (Math.random() - 0.5) * (isSlide ? 0.24 : 0.16),
+      wy + 0.032,
+      wz + zOffset
+    );
+    slot.vx = (Math.random() - 0.5) * (isSlide ? 2.8 : 2.2) - grindBalance * 1.4;
+    slot.vy = (isSlide ? 1.0 : 1.4) + Math.random() * 2.2;
     slot.vz = 2.6 + Math.random() * 3.8;
-    slot.mesh.scale.setScalar(0.85 + Math.random() * 0.7);
+    slot.mesh.scale.setScalar((isSlide ? 0.7 : 0.85) + Math.random() * 0.65);
     slot.mesh.visible = true;
   };
   const clearSparks = () => {
@@ -620,6 +630,9 @@ export function createSkater({
     airTrickElapsed = 0;
     grinding = false;
     activeRail = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grindBalance = 0;
     grindCooldown = 0;
     grindSparkTimer = 0;
@@ -629,6 +642,7 @@ export function createSkater({
     bodyTilt.rotation.set(0, 0, 0);
     bodyTilt.scale.set(1, 1, 1);
     bodyTilt.visible = true;
+    board.boardPivot.rotation.order = "XYZ";
     shadow.mesh.position.set(x, groundY + 0.025, z);
     shadow.mesh.scale.setScalar(1);
 
@@ -802,14 +816,23 @@ export function createSkater({
     }
   };
 
+  const resetBoardTransform = () => {
+    board.boardPivot.rotation.order = "XYZ";
+    board.boardPivot.position.set(0, 0, 0);
+    board.boardPivot.rotation.set(0, 0, 0);
+    applyRideBoardPose();
+  };
+
   const triggerStumble = (isSideClip = false) => {
     if (invulnTimer > 0) return false;
     activeAirTrick = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     kickerPreload = false;
     pendingIntroPushes = 0;
     straightRunTimer = 0;
-    board.boardPivot.position.set(0, 0, 0);
-    board.boardPivot.rotation.set(0, 0, 0);
+    resetBoardTransform();
     if (isSideClip) {
       laneIndex = prevLaneIndex;
       sideClipDipTimer = SIDE_CLIP_DIP_DURATION;
@@ -825,10 +848,70 @@ export function createSkater({
     return true;
   };
 
-  const startGrind = (rail, groundY = 0) => {
+  /**
+   * Pre-select and warm up the AnimationAction for the upcoming rail trick
+   * (drawn/peeked from the bag of marbles) before the skater reaches the rail.
+   */
+  const primeGrind = (trickOrId) => {
+    const trick =
+      typeof trickOrId === "string"
+        ? GRIND_TRICK_BY_ID[trickOrId] || null
+        : trickOrId || null;
+    if (!trick) return false;
+    primedGrindTrick = trick;
+
+    const clipName = trick.clip;
+    const action = actions.get(clipName);
+    if (action && !primedClipNames.has(clipName)) {
+      primedClipNames.add(clipName);
+      // Warm Three.js PropertyBindings & keyframe interpolants at zero weight
+      // so locking onto the rail triggers zero first-frame binding hitch.
+      if (action !== currentAction) {
+        action.reset();
+        action.setEffectiveWeight(0);
+        action.play();
+        mixer.update(0);
+        action.stop();
+      }
+    }
+    return true;
+  };
+
+  /**
+   * Drive pre-grind anticipation while airborne approaching a rail so the
+   * skater primes the animation and pre-rotates toward the rail trick before contact.
+   */
+  const setGrindApproach = (blend = 0) => {
+    const clamped = THREE.MathUtils.clamp(blend, 0, 1);
+    grindPrimeBlend = clamped;
+    if (
+      clamped >= 0.35 &&
+      primedGrindTrick &&
+      !grinding &&
+      !grounded &&
+      !isKickerAir &&
+      stumbleTimer <= 0
+    ) {
+      if (!grindApproachClipActive || currentAnimName !== primedGrindTrick.clip) {
+        grindApproachClipActive = true;
+        playAnim(primedGrindTrick.clip, 0.09, false);
+      }
+    } else if (clamped <= 0.02) {
+      grindApproachClipActive = false;
+    }
+  };
+
+  const startGrind = (rail, groundY = 0, trickOrId = null) => {
     if (!rail) return false;
+    const resolved =
+      typeof trickOrId === "string"
+        ? GRIND_TRICK_BY_ID[trickOrId]
+        : trickOrId || primedGrindTrick || GRIND_TRICK_BY_ID["50-50"];
     grinding = true;
     activeRail = rail;
+    activeGrindTrick = resolved || GRIND_TRICK_BY_ID["50-50"];
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grindBalance = 0;
     grindSparkTimer = 0;
     activeAirTrick = null;
@@ -845,7 +928,9 @@ export function createSkater({
     prevLaneIndex = laneIndex;
     x = rail.x;
     y = groundY + (rail.height || 0.74);
-    playAnim("SkateCrouch", 0.06, true);
+    const clipName = activeGrindTrick.clip || "Grind5050";
+    // If pre-grind approach already crossfaded into this clip, continue seamlessly
+    playAnim(clipName, 0.06, currentAnimName !== clipName);
     return true;
   };
 
@@ -857,12 +942,15 @@ export function createSkater({
     if (!grinding) return;
     grinding = false;
     activeRail = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grindBalance = 0;
     grindCooldown = 0.35;
     speedBoostTimer = Math.max(speedBoostTimer, 0.65);
     grounded = false;
     vy = 4.2;
-    board.boardPivot.rotation.set(0, 0, 0);
+    resetBoardTransform();
     playAnim("TrickOllie", 0.05, true);
   };
 
@@ -870,6 +958,9 @@ export function createSkater({
     if (!grinding) return false;
     grinding = false;
     activeRail = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grindBalance = 0;
     grindCooldown = 0.4;
     grounded = false;
@@ -877,7 +968,7 @@ export function createSkater({
     activeAirTrick = TRICK_BY_ID.ollie;
     airTrickElapsed = 0;
     airTrickDuration = Math.max(0.45, (2 * vy) / Math.abs(GRAVITY));
-    board.boardPivot.rotation.set(0, 0, 0);
+    resetBoardTransform();
     playAnim("TrickOllie", 0.05, true);
     onHop?.();
     return true;
@@ -886,17 +977,23 @@ export function createSkater({
   const bailFromGrind = (side = 1) => {
     grinding = false;
     activeRail = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grindBalance = 0;
     grindCooldown = 0.65;
     grounded = false;
     vy = 2.6;
     vx = (side >= 0 ? 1 : -1) * 3.5;
-    board.boardPivot.rotation.set(0, 0, 0);
+    resetBoardTransform();
     triggerStumble(false);
   };
 
   const startFinishSequence = ({ groundY = 0 } = {}) => {
     activeAirTrick = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     kickerPreload = false;
     duckTimer = 0;
     stumbleTimer = 0;
@@ -920,9 +1017,7 @@ export function createSkater({
     finishCaught = false;
     finishVictoryTriggered = false;
     finishCompleteNotified = false;
-    applyRideBoardPose();
-    board.boardPivot.position.set(0, 0, 0);
-    board.boardPivot.rotation.set(0, 0, 0);
+    resetBoardTransform();
     bodyTilt.rotation.set(0, 0, 0);
     bodyTilt.scale.set(1, 1, 1);
     bodyTilt.visible = true;
@@ -935,12 +1030,16 @@ export function createSkater({
     previewMode = victoryMode;
     finishMode = false;
     activeAirTrick = null;
+    activeGrindTrick = null;
+    grindPrimeBlend = 0;
+    grindApproachClipActive = false;
     grinding = false;
     activeRail = null;
     grindBalance = 0;
     clearSparks();
     bodyTilt.scale.set(1, 1, 1);
     bodyTilt.visible = true;
+    board.boardPivot.rotation.order = "XYZ";
     if (victoryMode) {
       modelRoot.position.set(0, 0, 0);
       modelRoot.rotation.y = REGULAR_STANCE_YAW;
@@ -1110,9 +1209,15 @@ export function createSkater({
         vy = 0;
         grindSparkTimer -= realDt;
         if (grindSparkTimer <= 0) {
-          grindSparkTimer = 0.025;
-          emitSpark(x, y, z);
-          if (Math.random() < 0.6) emitSpark(x, y, z);
+          const isSlide = Boolean(activeGrindTrick?.isSlide);
+          const offsets = activeGrindTrick?.sparkOffsetsZ || [0.18];
+          grindSparkTimer = isSlide ? 0.036 : 0.024;
+          const zOff0 = offsets[Math.floor(Math.random() * offsets.length)];
+          emitSpark(x, y, z, zOff0, isSlide);
+          if (!isSlide && Math.random() < 0.65) {
+            const zOff1 = offsets[Math.floor(Math.random() * offsets.length)];
+            emitSpark(x, y, z, zOff1, false);
+          }
         }
       } else {
         // Lane spring carving
@@ -1139,8 +1244,9 @@ export function createSkater({
           grounded = true;
           isKickerAir = false;
           activeAirTrick = null;
-          board.boardPivot.position.set(0, 0, 0);
-          board.boardPivot.rotation.set(0, 0, 0);
+          grindPrimeBlend = 0;
+          grindApproachClipActive = false;
+          resetBoardTransform();
           if (hopBuffer > 0 && stumbleTimer <= 0) {
             hopBuffer = 0;
             startOllieFlight(HOP_VEL, { isKicker: false, trickDef: TRICK_BY_ID.ollie });
@@ -1153,6 +1259,8 @@ export function createSkater({
         }
       } else {
         y = groundY;
+        grindPrimeBlend = 0;
+        grindApproachClipActive = false;
         if (Math.abs(vx) < 0.35) straightRunTimer += simDt;
         else straightRunTimer = 0;
 
@@ -1200,11 +1308,7 @@ export function createSkater({
           playAnim("SkateCruise", 0.14);
         }
       }
-      if (grinding) {
-        bodyTilt.rotation.set(0.06, 0, -grindBalance * 0.46);
-        board.boardPivot.rotation.set(0, 0.24, grindBalance * 0.14);
-        board.boardPivot.position.y = 0;
-      } else if (stumbleTimer > 0) {
+      if (!grinding && stumbleTimer > 0) {
         stumbleTimer = Math.max(0, stumbleTimer - realDt);
         if (stumbleTimer === 0 && grounded) {
           playAnim("SkateCruise", 0.16);
@@ -1246,46 +1350,89 @@ export function createSkater({
       bodyTilt.scale.y += (targetScaleY - bodyTilt.scale.y) * Math.min(1, realDt * 18);
 
       if (grinding) {
-        bodyTilt.rotation.set(0.06, 0, -grindBalance * 0.46);
-        board.boardPivot.rotation.set(0, 0.24, grindBalance * 0.14);
-        board.boardPivot.position.y = 0;
+        const trick = activeGrindTrick || GRIND_TRICK_BY_ID["50-50"];
+        const pose = trick.sampleGrindPose(grindBalance);
+        bodyTilt.rotation.set(0.04, 0, -grindBalance * 0.42);
+        board.boardPivot.rotation.order = "YXZ";
+        board.boardPivot.rotation.set(pose.pitchX, pose.yawY, pose.rollZ);
+        board.boardPivot.position.set(pose.boardX, pose.boardY, pose.boardZ);
+        modelRoot.position.set(pose.boardX, pose.boardY + BOARD_HEIGHT - 0.012, pose.boardZ);
+        modelRoot.rotation.y = REGULAR_STANCE_YAW + pose.bodyYawY;
       } else if (stumbleTimer > 0) {
+        board.boardPivot.rotation.order = "XYZ";
         bodyTilt.rotation.set(
           Math.sin(stumbleTimer * 18) * 0.14,
           0,
           Math.sin(stumbleTimer * 26) * 0.22
         );
         board.boardPivot.rotation.set(0, 0, Math.sin(stumbleTimer * 22) * 0.35);
-        board.boardPivot.position.y = 0;
+        board.boardPivot.position.set(0, 0, 0);
       } else if (!grounded && activeAirTrick) {
         airTrickElapsed += simDt;
         const u = Math.min(1, airTrickElapsed / Math.max(airTrickDuration, 0.2));
         const pose = activeAirTrick.sampleBoardPose(u, airTrickBoost);
-        board.boardPivot.rotation.set(pose.pitchX, pose.yawY, pose.rollZ);
-        board.boardPivot.position.y = pose.liftY;
-        const bodyPitchX =
-          activeAirTrick.id === "ollie"
-            ? THREE.MathUtils.clamp(vy * 0.008, -0.06, 0.08)
-            : activeAirTrick.id === "indy-grab"
-              ? THREE.MathUtils.clamp(vy * 0.01, -0.08, 0.1)
-              : THREE.MathUtils.clamp(vy * 0.025, -0.2, 0.25);
-        bodyTilt.rotation.set(bodyPitchX, pose.bodyYawY, bankZ * 0.4);
+        const lead =
+          !isKickerAir && grindPrimeBlend > 0.02 && primedGrindTrick
+            ? primedGrindTrick.primeLeadPose
+            : null;
+        if (lead) {
+          const k = smooth01(grindPrimeBlend);
+          board.boardPivot.rotation.order = "YXZ";
+          board.boardPivot.rotation.set(
+            THREE.MathUtils.lerp(pose.pitchX, lead.pitchX, k),
+            THREE.MathUtils.lerp(pose.yawY, lead.yawY, k),
+            THREE.MathUtils.lerp(pose.rollZ, lead.rollZ, k)
+          );
+          board.boardPivot.position.set(0, pose.liftY * (1 - k * 0.65), 0);
+          modelRoot.rotation.y = REGULAR_STANCE_YAW + lead.yawY * k;
+          bodyTilt.rotation.set(
+            THREE.MathUtils.clamp(vy * 0.008, -0.06, 0.08),
+            pose.bodyYawY,
+            bankZ * 0.35
+          );
+        } else {
+          board.boardPivot.rotation.order = "XYZ";
+          board.boardPivot.rotation.set(pose.pitchX, pose.yawY, pose.rollZ);
+          board.boardPivot.position.set(0, pose.liftY, 0);
+          const bodyPitchX =
+            activeAirTrick.id === "ollie"
+              ? THREE.MathUtils.clamp(vy * 0.008, -0.06, 0.08)
+              : activeAirTrick.id === "indy-grab"
+                ? THREE.MathUtils.clamp(vy * 0.01, -0.08, 0.1)
+                : THREE.MathUtils.clamp(vy * 0.025, -0.2, 0.25);
+          bodyTilt.rotation.set(bodyPitchX, pose.bodyYawY, bankZ * 0.4);
+        }
       } else if (!grounded) {
-        bodyTilt.rotation.set(
-          isKickerAir ? THREE.MathUtils.clamp(vy * 0.028, -0.22, 0.3) : 0,
-          0,
-          bankZ * 0.45
-        );
-        board.boardPivot.rotation.set(
-          THREE.MathUtils.clamp(vy * 0.022, -0.18, 0.28),
-          0,
-          0
-        );
-        board.boardPivot.position.y = 0;
+        const lead =
+          !isKickerAir && grindPrimeBlend > 0.02 && primedGrindTrick
+            ? primedGrindTrick.primeLeadPose
+            : null;
+        if (lead) {
+          const k = smooth01(grindPrimeBlend);
+          board.boardPivot.rotation.order = "YXZ";
+          board.boardPivot.rotation.set(lead.pitchX * k, lead.yawY * k, lead.rollZ * k);
+          board.boardPivot.position.set(0, 0, 0);
+          modelRoot.rotation.y = REGULAR_STANCE_YAW + lead.yawY * k;
+          bodyTilt.rotation.set(0, 0, bankZ * 0.35);
+        } else {
+          board.boardPivot.rotation.order = "XYZ";
+          bodyTilt.rotation.set(
+            isKickerAir ? THREE.MathUtils.clamp(vy * 0.028, -0.22, 0.3) : 0,
+            0,
+            bankZ * 0.45
+          );
+          board.boardPivot.rotation.set(
+            THREE.MathUtils.clamp(vy * 0.022, -0.18, 0.28),
+            0,
+            0
+          );
+          board.boardPivot.position.set(0, 0, 0);
+        }
       } else {
+        board.boardPivot.rotation.order = "XYZ";
         bodyTilt.rotation.set(0, 0, bankZ);
         board.boardPivot.rotation.set(0, 0, 0);
-        board.boardPivot.position.y = 0;
+        board.boardPivot.position.set(0, 0, 0);
       }
       mixer.update(simDt);
     }
@@ -1373,6 +1520,8 @@ export function createSkater({
     setKickerPreload,
     launchFromKicker,
     startAirTrick,
+    primeGrind,
+    setGrindApproach,
     startGrind,
     setGrindBalance,
     finishGrind,
@@ -1402,6 +1551,9 @@ export function createSkater({
       grinding,
       grindCooldown,
       grindRailId: activeRail?.id || null,
+      activeGrindTrick: activeGrindTrick?.id || null,
+      primedGrindTrick: primedGrindTrick?.id || null,
+      grindPrimeBlend,
       boardOnGround: !introMode || introBoardDropped,
       currentAnim: currentAnimName,
       activeTrick: activeAirTrick?.id || null,
