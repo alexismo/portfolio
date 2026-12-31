@@ -31,3 +31,6 @@ pnpm-debug.log*
 
 # Local Vercel folder
 .vercel
+
+# Python bytecode cache
+__pycache__/
