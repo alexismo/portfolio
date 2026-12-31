@@ -1,4 +1,4 @@
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js?skate-webgpu";
 
 /**
  * Streaming byte-progress asset loader with in-memory GLTF caching so

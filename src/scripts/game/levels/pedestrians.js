@@ -1,5 +1,5 @@
-import * as THREE from "three";
-import { createPS1Material } from "../../ps1/ps1-material.js";
+import * as THREE from "three/webgpu";
+import { createPS1Material } from "../../ps1/ps1-webgpu.js";
 
 // 12 diverse articulated 3D low-poly PS1 pedestrian archetypes
 const ARCHETYPES = [

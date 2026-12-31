@@ -1,5 +1,5 @@
-import * as THREE from "three";
-import { createPS1Material } from "../../ps1/ps1-material.js";
+import * as THREE from "three/webgpu";
+import { createPS1Material } from "../../ps1/ps1-webgpu.js";
 import { LANE_X } from "../entities/skater.js";
 import { createGrayboxObstacleFactory } from "../entities/obstacles.js";
 import { MOVING_ACTIVATE_DIST } from "../constants.js";

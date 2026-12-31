@@ -1,5 +1,5 @@
-import * as THREE from "three";
-import { createPS1Material } from "../../ps1/ps1-material.js";
+import * as THREE from "three/webgpu";
+import { createPS1Material } from "../../ps1/ps1-webgpu.js";
 
 const PICKUP_DX = 0.98;
 const PICKUP_DY = 1.45;

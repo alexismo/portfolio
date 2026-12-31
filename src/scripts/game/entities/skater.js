@@ -1,6 +1,6 @@
-import * as THREE from "three";
-import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
-import { createPS1Material } from "../../ps1/ps1-material.js";
+import * as THREE from "three/webgpu";
+import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js?skate-webgpu";
+import { createPS1Material } from "../../ps1/ps1-webgpu.js";
 import { TRICK_BY_ID } from "../tricks/trick-registry.js";
 import { LANE_X } from "../constants.js";
 

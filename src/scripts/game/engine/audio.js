@@ -24,8 +24,8 @@ export const AUDIO_FILES = {
   "run-count-tick": "/game/sfx/run-count-tick.mp3",
   "run-count-go": "/game/sfx/run-count-go.mp3",
   "run-finish": "/game/sfx/run-finish.mp3",
-  "skate-roll-asphalt": "/game/sfx/skate-roll-asphalt.wav",
-  "skate-roll-cobble": "/game/sfx/skate-roll-cobble.wav",
+  "skate-roll-asphalt": "/game/sfx/skate-roll-asphalt.mp3",
+  "skate-roll-cobble": "/game/sfx/skate-roll-cobble.mp3",
   "skate-push": "/game/sfx/skate-push.mp3",
   "skate-carve-1": "/game/sfx/skate-carve-1.mp3",
   "skate-carve-2": "/game/sfx/skate-carve-2.mp3",
@@ -36,7 +36,7 @@ export const AUDIO_FILES = {
   "skate-land": "/game/sfx/skate-land.mp3",
   "skate-powerslide": "/game/sfx/skate-powerslide.mp3",
   "slowmo-enter": "/game/sfx/slowmo-enter.mp3",
-  "slowmo-bed": "/game/sfx/slowmo-bed.wav",
+  "slowmo-bed": "/game/sfx/slowmo-bed.mp3",
   "pickup-collect": "/game/sfx/pickup-collect.mp3",
   "letter-collect": "/game/sfx/letter-collect.mp3",
   "amb-montreal": "/game/sfx/amb-montreal.mp3",
@@ -71,6 +71,12 @@ export function pickRandomVariant(variants, lastIndex = -1, rng = Math.random) {
 }
 
 const CORE_AUDIO_IDS = Object.keys(AUDIO_FILES).filter((id) => !id.startsWith("amb-"));
+const LOOP_GUARD_S = 0.1;
+const LOOP_PERIODS = {
+  "skate-roll-asphalt": 3.0,
+  "skate-roll-cobble": 3.0,
+  "slowmo-bed": 2.0,
+};
 
 function readSavedMuted() {
   try {
@@ -502,6 +508,18 @@ export function createAudioEngine() {
     }
   };
 
+  const startLoopingSource = (src, buf, id) => {
+    src.loop = true;
+    const period = LOOP_PERIODS[id];
+    if (period && buf.duration >= LOOP_GUARD_S + period + 0.02) {
+      src.loopStart = LOOP_GUARD_S;
+      src.loopEnd = LOOP_GUARD_S + period;
+      src.start(ctx.currentTime, LOOP_GUARD_S);
+    } else {
+      src.start();
+    }
+  };
+
   const startRollNode = async (surface) => {
     const ac = ctx;
     if (!ac || disposed) return;
@@ -511,14 +529,13 @@ export function createAudioEngine() {
     stopNodeSafe(rollSource);
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.loop = true;
     if (!rollGain) {
       rollGain = ctx.createGain();
       rollGain.gain.value = 0;
       rollGain.connect(worldBus);
     }
     src.connect(rollGain);
-    src.start();
+    startLoopingSource(src, buf, id);
     rollSource = src;
   };
 
@@ -554,14 +571,13 @@ export function createAudioEngine() {
     if (!buf || disposed || !slowMoActive || !ctx) return;
     const src = ctx.createBufferSource();
     src.buffer = buf;
-    src.loop = true;
     if (!slowMoGain) {
       slowMoGain = ctx.createGain();
       slowMoGain.gain.value = 0;
       slowMoGain.connect(uiBus);
     }
     src.connect(slowMoGain);
-    src.start();
+    startLoopingSource(src, buf, "slowmo-bed");
     slowMoSource = src;
     slowMoGain.gain.setTargetAtTime(paused ? 0.04 : 0.28, ctx.currentTime, 0.08);
   };

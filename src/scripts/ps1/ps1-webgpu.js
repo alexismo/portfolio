@@ -1,4 +1,4 @@
-import * as THREE from "three";
+import * as THREE from "three/webgpu";
 import {
   MeshLambertNodeMaterial,
   PostProcessing,
@@ -34,6 +34,10 @@ export function getPS1TextureNode(tex) {
     textureNodeCache.set(tex, node);
   }
   return node;
+}
+
+export function createPS1Material(sourceMat, sharedUniforms, options = {}) {
+  return sharedUniforms.createMaterial(sourceMat, options);
 }
 
 function configurePS1Texture(tex) {
