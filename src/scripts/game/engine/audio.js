@@ -23,6 +23,7 @@ export const AUDIO_FILES = {
   "ui-confirm": "/game/sfx/ui-confirm.mp3",
   "run-count-tick": "/game/sfx/run-count-tick.mp3",
   "run-count-go": "/game/sfx/run-count-go.mp3",
+  "run-finish": "/game/sfx/run-finish.mp3",
   "skate-roll-asphalt": "/game/sfx/skate-roll-asphalt.wav",
   "skate-roll-cobble": "/game/sfx/skate-roll-cobble.wav",
   "skate-push": "/game/sfx/skate-push.mp3",
@@ -33,6 +34,7 @@ export const AUDIO_FILES = {
   "skate-hop": "/game/sfx/skate-hop.mp3",
   "skate-duck": "/game/sfx/skate-duck.mp3",
   "skate-land": "/game/sfx/skate-land.mp3",
+  "skate-powerslide": "/game/sfx/skate-powerslide.mp3",
   "slowmo-enter": "/game/sfx/slowmo-enter.mp3",
   "slowmo-bed": "/game/sfx/slowmo-bed.wav",
   "pickup-collect": "/game/sfx/pickup-collect.mp3",
@@ -40,10 +42,15 @@ export const AUDIO_FILES = {
   "amb-montreal": "/game/sfx/amb-montreal.mp3",
   "amb-umea": "/game/sfx/amb-umea.mp3",
   "amb-shanghai": "/game/sfx/amb-shanghai.mp3",
+  "car-honk-1": "/game/sfx/car-honk-1.mp3",
+  "car-honk-2": "/game/sfx/car-honk-2.mp3",
+  "car-honk-3": "/game/sfx/car-honk-3.mp3",
+  "car-honk-4": "/game/sfx/car-honk-4.mp3",
 };
 
 export const AUDIO_VARIANTS = {
   "skate-carve": ["skate-carve-1", "skate-carve-2", "skate-carve-3", "skate-carve-4"],
+  "car-honk": ["car-honk-1", "car-honk-2", "car-honk-3", "car-honk-4"],
 };
 
 /**
@@ -218,6 +225,17 @@ export function createAudioEngine() {
     }
     if (activeAmbCity && AUDIO_FILES[`amb-${activeAmbCity}`] && !ambSource) {
       startAmbienceNode(activeAmbCity);
+    }
+    for (const id of CORE_AUDIO_IDS) {
+      if (rawCache.has(id) && !decodedCache.has(id)) {
+        getDecoded(id);
+      }
+    }
+    if (!decodedCache.has("skate-powerslide")) {
+      getDecoded("skate-powerslide");
+    }
+    if (!decodedCache.has("run-finish")) {
+      getDecoded("run-finish");
     }
   };
 
@@ -414,12 +432,6 @@ export function createAudioEngine() {
         playTone(dest, { freq: 880, endFreq: 420, type: "square", gain: 0.13 * v, start: t0, dur: 0.06 });
         playTone(dest, { freq: 1480, endFreq: 1020, type: "triangle", gain: 0.12 * v, start: t0, dur: 0.09 });
         playNoise(dest, { freq: 2400, endFreq: 1200, q: 4.5, gain: 0.18 * v, start: t0, dur: 0.07 });
-        break;
-      case "shanghai-tram-bell":
-        [0, 0.18].forEach((off) => {
-          playTone(dest, { freq: 1320, type: "sine", gain: 0.16 * v, start: t0 + off, dur: 0.28 });
-          playTone(dest, { freq: 2640, type: "sine", gain: 0.07 * v, start: t0 + off, dur: 0.18 });
-        });
         break;
       default:
         break;

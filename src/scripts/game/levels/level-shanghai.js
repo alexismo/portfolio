@@ -3,8 +3,10 @@ import { createPS1Material } from "../../ps1/ps1-material.js";
 import { LANE_X } from "../entities/skater.js";
 import { createPedestrianFactory } from "./pedestrians.js";
 import { createCityTrafficFactory } from "./city-traffic.js";
+import { generateProceduralRun } from "./level-generator.js";
+import { SHANGHAI_LENGTH, SHANGHAI_PROCEDURAL_CONFIG } from "./city-procedural-configs.js";
 
-export const SHANGHAI_LENGTH = 1550;
+export { SHANGHAI_LENGTH };
 const CHUNK_LEN = 30;
 
 /**
@@ -94,121 +96,7 @@ function createWaterTexture() {
   return tex;
 }
 
-function addRibbon(out, lane, zStart, zEnd, step = 6.5, baseY = 0.65) {
-  for (let z = zStart; z >= zEnd; z -= step) {
-    out.push({ x: LANE_X[lane], y: baseY, z });
-  }
-}
-
-function addKickerArc(out, lane, lipZ, heightBoost = 1.0, count = 5) {
-  const halfSpan = 7.5 * Math.sqrt(heightBoost);
-  const peakY = 3.15 * heightBoost * heightBoost * 0.96;
-  for (let i = 0; i < count; i += 1) {
-    const t = i / (count - 1);
-    const z = lipZ - 0.5 - t * (halfSpan * 2);
-    const arc = Math.sin(t * Math.PI);
-    out.push({ x: LANE_X[lane], y: 0.85 + arc * peakY, z });
-  }
-}
-
-function addRailRibbon(out, lane, centerZ, length, railHeight = 0.74, step = 4.0) {
-  for (let z = centerZ + length * 0.42; z >= centerZ - length * 0.42; z -= step) {
-    out.push({ x: LANE_X[lane], y: railHeight + 0.65, z });
-  }
-}
-
-// Hand-authored Shanghai kickers, grind rails, bus squeeze corridors, & moving Nanjing Road traffic
-const AUTHORED_SPECS = [
-  // Act 1: Pudong / Lujiazui Elevated Promenade (0..-420m, y = +4.0m flat)
-  { kind: "low", meshName: "Sh_EScooter", lane: 0, worldZ: -68 },
-  { kind: "low", meshName: "Sh_EScooter", lane: 2, worldZ: -102 },
-  { kind: "rail", lane: 2, worldZ: -135, length: 20, height: 0.74 },
-  { kind: "moving", meshName: "Sh_TrafficCar", lane: 0, worldZ: -175, moveSpeed: 4.8, ry: Math.PI, carColor: 0x20d6c7, taxi: true },
-  { kind: "kicker", meshName: "Sh_PlazaKicker", lane: 0, worldZ: -195, stage2Trick: "kickflip", heightBoost: 1.06 },
-  // Bus Squeeze Corridor #1 (Pudong): only center lane 1 open
-  { kind: "full", meshName: "Sh_CityBus", lane: 0, worldZ: -242, halfZ: 3.1 },
-  { kind: "full", meshName: "Sh_CityBus", lane: 2, worldZ: -242, halfZ: 3.1 },
-  { kind: "rail", lane: 0, worldZ: -292, length: 20, height: 0.74 },
-  { kind: "moving", meshName: "Sh_TrafficCar", lane: 2, worldZ: -310, moveSpeed: -4.2, ry: 0, carColor: 0xe8e8f0 },
-  { kind: "kicker", meshName: "Sh_PlazaKicker", lane: 1, worldZ: -350, stage2Trick: "pop-shuvit", heightBoost: 1.08 }, // O!
-
-  // Act 2: Huangpu River Bridge Crossing (-420..-960m, rising to y = +14.0m then dropping to 0m)
-  { kind: "low", meshName: "Sh_EScooter", lane: 0, worldZ: -468 },
-  { kind: "high", meshName: "Sh_NeonGantry", lane: 2, worldZ: -512 },
-  { kind: "kicker", meshName: "Sh_PlazaKicker", lane: 1, worldZ: -580, stage2Trick: "360-flip", heightBoost: 1.25 }, // K! (2-finger Tre Flip)
-  { kind: "moving", meshName: "Sh_TrafficCar", lane: 0, worldZ: -615, moveSpeed: 5.0, ry: Math.PI, carColor: 0x2e6bb0 },
-  // Bus Squeeze Corridor #2 (Bridge crest): only left lane 0 open
-  { kind: "full", meshName: "Sh_CityBus", lane: 1, worldZ: -680, halfZ: 3.1 },
-  { kind: "full", meshName: "Sh_CityBus", lane: 2, worldZ: -680, halfZ: 3.1 },
-  { kind: "kicker", meshName: "Sh_PlazaKicker", lane: 2, worldZ: -760, stage2Trick: "180-360-spin", heightBoost: 1.26 }, // E! (2-finger 360 Spin)
-  { kind: "moving", meshName: "Sh_TrafficCar", lane: 0, worldZ: -815, moveSpeed: 5.2, ry: Math.PI, carColor: 0x20d6c7, taxi: true },
-  { kind: "high", meshName: "Sh_NeonGantry", lane: 0, worldZ: -860 },
-  { kind: "low", meshName: "Sh_EScooter", lane: 1, worldZ: -912 },
-
-  // Act 3: Nanjing Road Finale (-960..-1550m, y = 0.0m flat)
-  { kind: "full", meshName: "Sh_StreetFoodCart", lane: 0, worldZ: -1012 },
-  { kind: "rail", lane: 2, worldZ: -1032, length: 20, height: 0.74 },
-  { kind: "moving", meshName: "Sh_CityCarA", lane: 2, worldZ: -1095, moveSpeed: 5.0 },
-  { kind: "high", meshName: "Sh_NeonGantry", lane: 1, worldZ: -1158 },
-  // Bus Squeeze Corridor #3 (Nanjing Rd double-bus canyon): only right lane 2 open
-  { kind: "full", meshName: "Sh_CityBus", lane: 0, worldZ: -1198, halfZ: 3.1 },
-  { kind: "full", meshName: "Sh_CityBus", lane: 1, worldZ: -1198, halfZ: 3.1 },
-  { kind: "full", meshName: "Sh_CityBus", lane: 0, worldZ: -1212, halfZ: 3.1 },
-  { kind: "full", meshName: "Sh_CityBus", lane: 1, worldZ: -1212, halfZ: 3.1 },
-  { kind: "moving", meshName: "Sh_CityCarB", lane: 0, worldZ: -1265, moveSpeed: 5.2 },
-  { kind: "rail", lane: 0, worldZ: -1322, length: 22, height: 0.74 },
-  { kind: "moving", meshName: "Sh_TrafficCar", lane: 2, worldZ: -1350, moveSpeed: -4.4, ry: 0, carColor: 0xd9382e },
-  { kind: "kicker", meshName: "Sh_PlazaKicker", lane: 1, worldZ: -1385, stage2Trick: "signature-special", heightBoost: 1.32 }, // N! (5-point ★)
-  { kind: "low", meshName: "Sh_EScooter", lane: 0, worldZ: -1468 },
-  { kind: "low", meshName: "Sh_EScooter", lane: 2, worldZ: -1498 },
-];
-
-function buildPickups() {
-  const out = [];
-  // Act 1
-  addRibbon(out, 1, -35, -80, 6.5);
-  addRibbon(out, 1, -92, -118, 6.8);
-  addRailRibbon(out, 2, -135, 20);
-  addRibbon(out, 1, -168, -182, 6.8);
-  addKickerArc(out, 0, -195, 1.06, 5);
-  addRibbon(out, 1, -225, -268, 6.8); // guides through bus squeeze #1
-  addRailRibbon(out, 0, -292, 20);
-  addRibbon(out, 1, -315, -340, 6.5);
-  addKickerArc(out, 1, -350, 1.08, 5);
-  addRibbon(out, 1, -384, -412, 6.8);
-
-  // Act 2 over the bridge
-  addRibbon(out, 1, -432, -498, 7.2);
-  addRibbon(out, 1, -520, -568, 7.0);
-  addKickerArc(out, 1, -580, 1.25, 5);
-  addRibbon(out, 0, -648, -718, 7.0); // guides through bridge bus squeeze #2
-  addRibbon(out, 2, -728, -748, 6.8);
-  addKickerArc(out, 2, -760, 1.26, 5);
-  addRibbon(out, 1, -798, -898, 7.2);
-  addRibbon(out, 1, -922, -952, 6.8);
-
-  // Act 3 down neon Nanjing Road
-  addRibbon(out, 1, -975, -1012, 6.8);
-  addRailRibbon(out, 2, -1032, 20);
-  addRibbon(out, 1, -1062, -1152, 7.0);
-  addRibbon(out, 2, -1178, -1245, 7.0); // guides through double bus squeeze #3
-  addRibbon(out, 1, -1260, -1302, 7.0);
-  addRailRibbon(out, 0, -1322, 22);
-  addRibbon(out, 1, -1344, -1374, 6.8);
-  addKickerArc(out, 1, -1385, 1.32, 5);
-  addRibbon(out, 1, -1422, -1525, 6.5);
-
-  return out;
-}
-
-// Exact 5 letters spelling "TOKEN" (y is relative to local getGroundHeight(z)!)
-const WORD_LETTERS = [
-  { index: 0, char: "T", x: LANE_X[1], y: 1.05, z: -155 },   // Pudong sprint beneath Oriental Pearl
-  { index: 1, char: "O", x: LANE_X[1], y: 4.20, z: -359 },   // pop-shuvit kicker (-350, boost 1.08)
-  { index: 2, char: "K", x: LANE_X[1], y: 5.35, z: -591 },   // 360-flip mega-kicker (-580, boost 1.25)
-  { index: 3, char: "E", x: LANE_X[2], y: 5.45, z: -771 },   // 180-360-spin mega-kicker (-760, boost 1.26)
-  { index: 4, char: "N", x: LANE_X[1], y: 5.95, z: -1397 },  // signature-special ★ finale (-1385, boost 1.32)
-];
+const DEFAULT_SHANGHAI_RUN = generateProceduralRun(SHANGHAI_PROCEDURAL_CONFIG, { seed: 210001 });
 
 function cloneTemplate(templateMap, name) {
   const proto = templateMap.get(name);
@@ -226,8 +114,10 @@ export const SHANGHAI_LEVEL = {
   pickupMeshName: "Collectible_Shengjianbao",
   pickupLabel: "Dumplings",
   word: "TOKEN",
-  wordLetters: WORD_LETTERS,
-  pickups: buildPickups(),
+  proceduralConfig: SHANGHAI_PROCEDURAL_CONFIG,
+  createRun: (seed) => generateProceduralRun(SHANGHAI_PROCEDURAL_CONFIG, { seed }),
+  wordLetters: DEFAULT_SHANGHAI_RUN.wordLetters,
+  pickups: DEFAULT_SHANGHAI_RUN.pickups,
   hasElevation: true,
   environment: {
     skyId: "shanghai",
@@ -247,42 +137,22 @@ export const SHANGHAI_LEVEL = {
   createRoadTexture: createShanghaiRoadTexture,
 
   getChunkSpecs(chunkIndex) {
-    const startZ = -chunkIndex * CHUNK_LEN;
-    const endZ = startZ - CHUNK_LEN;
-    const out = [];
-    for (let i = 0; i < AUTHORED_SPECS.length; i += 1) {
-      const s = AUTHORED_SPECS[i];
-      if (s.worldZ <= startZ && s.worldZ > endZ) {
-        out.push({
-          id: `sh-${i}`,
-          kind: s.kind,
-          meshName: s.meshName,
-          lane: s.lane,
-          x: LANE_X[s.lane],
-          worldZ: s.worldZ,
-          localZ: s.worldZ - startZ,
-          length: s.length,
-          height: s.height,
-          halfZ: s.halfZ,
-          launchVy: 12.2 * (s.heightBoost || 1.0),
-          stage2Trick: s.stage2Trick ?? null,
-          heightBoost: s.heightBoost ?? 1.0,
-          moveSpeed: s.moveSpeed || 0,
-          carColor: s.carColor,
-          taxi: Boolean(s.taxi),
-          ry: s.ry ?? 0,
-          triggerLead: 7.5,
-          triggered: false,
-          hit: false,
-        });
-      }
-    }
-    return out;
+    return DEFAULT_SHANGHAI_RUN.getChunkSpecs(chunkIndex);
   },
 
   buildObstacleMesh(spec, templateMap, fallbackFactory, sharedMats) {
     if (spec.meshName === "Sh_CityBus" && sharedMats?.traffic) {
-      return sharedMats.traffic.buildCityBus({ livery: "shanghai" });
+      const bus = sharedMats.traffic.buildCityBus({ livery: "shanghai" });
+      if (spec.ry && spec.kind === "moving") bus.rotation.y = spec.ry;
+      return bus;
+    }
+    if (spec.meshName === "Sh_MovingScooter" && sharedMats?.traffic) {
+      const scoot = sharedMats.traffic.buildScooter({
+        deliveryColor: spec.carColor ?? 0xffc400,
+        riderJacket: spec.carColor ?? 0xffb700,
+      });
+      if (spec.ry) scoot.rotation.y = spec.ry;
+      return scoot;
     }
     if (spec.meshName === "Sh_TrafficCar" && sharedMats?.traffic) {
       const car = sharedMats.traffic.buildCar({
@@ -301,6 +171,7 @@ export const SHANGHAI_LEVEL = {
     const zStart = -index * CHUNK_LEN;
     const isAct1 = zStart > -420;
     const isAct2 = zStart <= -420 && zStart > -960;
+    const vSeed = (index + (elev?.seed || 0)) >>> 0;
 
     if (isAct1) {
       // Elevated Pudong marble promenade flanks + glowing deck rails
@@ -316,22 +187,22 @@ export const SHANGHAI_LEVEL = {
       // Lively Pudong promenade 3D walkers & outer-lane delivery scooters
       if (sharedMats.peds) {
         const walkers = sharedMats.peds.spawnCrowd(chunkGroup, [
-          { x: -5.1, z: -11, minZ: -14, maxZ: 14, speed: 1.0, dir: -1, variant: (index * 3) % 12 },
-          { x: -5.8, z: -1, minZ: -14, maxZ: 14, speed: 1.15, dir: 1, variant: (index * 5 + 2) % 12 },
-          { x: -5.3, z: 9, minZ: -14, maxZ: 14, speed: 0.9, dir: -1, variant: (index * 7 + 4) % 12 },
-          { x: 5.1, z: -8, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (index * 2 + 1) % 12 },
-          { x: 5.8, z: 2, minZ: -14, maxZ: 14, speed: 0.95, dir: -1, variant: (index * 4 + 6) % 12 },
-          { x: 5.3, z: 10, minZ: -14, maxZ: 14, speed: 1.1, dir: 1, variant: (index * 6 + 9) % 12 },
+          { x: -5.1, z: -11, minZ: -14, maxZ: 14, speed: 1.0, dir: -1, variant: (vSeed * 3) % 12 },
+          { x: -5.8, z: -1, minZ: -14, maxZ: 14, speed: 1.15, dir: 1, variant: (vSeed * 5 + 2) % 12 },
+          { x: -5.3, z: 9, minZ: -14, maxZ: 14, speed: 0.9, dir: -1, variant: (vSeed * 7 + 4) % 12 },
+          { x: 5.1, z: -8, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (vSeed * 2 + 1) % 12 },
+          { x: 5.8, z: 2, minZ: -14, maxZ: 14, speed: 0.95, dir: -1, variant: (vSeed * 4 + 6) % 12 },
+          { x: 5.3, z: 10, minZ: -14, maxZ: 14, speed: 1.1, dir: 1, variant: (vSeed * 6 + 9) % 12 },
         ]);
         elev?.addWalkers?.(walkers);
       }
       if (sharedMats.traffic) {
         const scoot = sharedMats.traffic.buildScooter({
-          deliveryColor: index % 2 === 0 ? 0xffc400 : 0x00a8ff,
-          riderJacket: index % 2 === 0 ? 0xffb700 : 0x0090e6,
+          deliveryColor: vSeed % 2 === 0 ? 0xffc400 : 0x00a8ff,
+          riderJacket: vSeed % 2 === 0 ? 0xffb700 : 0x0090e6,
         });
-        scoot.position.set(index % 2 === 0 ? 3.3 : -3.3, 0, -2);
-        if (index % 2 === 1) scoot.rotation.y = Math.PI;
+        scoot.position.set(vSeed % 2 === 0 ? 3.3 : -3.3, 0, -2);
+        if (vSeed % 2 === 1) scoot.rotation.y = Math.PI;
         chunkGroup.add(scoot);
         elev?.addAmbientMovers?.([
           {
@@ -339,8 +210,8 @@ export const SHANGHAI_LEVEL = {
             minZ: -14,
             maxZ: 14,
             speed: 5.8,
-            dir: index % 2 === 0 ? -1 : 1,
-            offset: (index * 9) % 28,
+            dir: vSeed % 2 === 0 ? -1 : 1,
+            offset: (vSeed * 9) % 28,
             sway: true,
           },
         ]);
@@ -376,18 +247,18 @@ export const SHANGHAI_LEVEL = {
       for (const side of [-1, 1]) {
         const b = cloneTemplate(
           templateMap,
-          (index + (side > 0 ? 1 : 0)) % 2 === 0 ? "Sh_NanjingBldgA" : "Sh_NanjingBldgB"
+          (vSeed + (side > 0 ? 1 : 0)) % 2 === 0 ? "Sh_NanjingBldgA" : "Sh_NanjingBldgB"
         );
         if (b) {
           b.position.set(side * 8.4, 0, side > 0 ? 2 : -2);
           if (side > 0) b.rotation.y = Math.PI;
-          b.scale.set(1.0, 0.9 + (index % 3) * 0.16, 1.0);
+          b.scale.set(1.0, 0.9 + (vSeed % 3) * 0.16, 1.0);
           chunkGroup.add(b);
         }
         // Multi-colored real Chinese vertical neon signs projecting into Nanjing Road canyon!
         const signs = cloneTemplate(
           templateMap,
-          (index + (side > 0 ? 1 : 0)) % 2 === 0 ? "Sh_NeonSignClusterA" : "Sh_NeonSignClusterB"
+          (vSeed + (side > 0 ? 1 : 0)) % 2 === 0 ? "Sh_NeonSignClusterA" : "Sh_NeonSignClusterB"
         );
         if (signs) {
           signs.position.set(side * 4.8, 0, side > 0 ? 1 : -1);
@@ -399,37 +270,37 @@ export const SHANGHAI_LEVEL = {
       // Bustling Nanjing Road 3D walking crowd + constant cars & electric delivery scooters!
       if (sharedMats.peds) {
         const walkers = sharedMats.peds.spawnCrowd(chunkGroup, [
-          { x: -4.95, z: -12, minZ: -14, maxZ: 14, speed: 1.0, dir: -1, variant: (index * 3) % 12 },
-          { x: -5.5, z: -6, minZ: -14, maxZ: 14, speed: 1.15, dir: 1, variant: (index * 5 + 1) % 12 },
-          { x: -6.1, z: 0, minZ: -14, maxZ: 14, speed: 0.92, dir: -1, variant: (index * 2 + 4) % 12 },
-          { x: -5.2, z: 6, minZ: -14, maxZ: 14, speed: 1.08, dir: 1, variant: (index * 7 + 8) % 12 },
-          { x: -5.9, z: 11, minZ: -14, maxZ: 14, speed: 0.85, dir: -1, variant: (index * 4 + 10) % 12 },
-          { x: 4.95, z: -10, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (index * 6 + 2) % 12 },
-          { x: 5.5, z: -4, minZ: -14, maxZ: 14, speed: 0.94, dir: -1, variant: (index * 3 + 5) % 12 },
-          { x: 6.1, z: 2, minZ: -14, maxZ: 14, speed: 1.12, dir: 1, variant: (index * 5 + 7) % 12 },
-          { x: 5.2, z: 8, minZ: -14, maxZ: 14, speed: 0.96, dir: -1, variant: (index * 2 + 9) % 12 },
-          { x: 5.8, z: 12, minZ: -14, maxZ: 14, speed: 1.02, dir: 1, variant: (index + 11) % 12 },
+          { x: -4.95, z: -12, minZ: -14, maxZ: 14, speed: 1.0, dir: -1, variant: (vSeed * 3) % 12 },
+          { x: -5.5, z: -6, minZ: -14, maxZ: 14, speed: 1.15, dir: 1, variant: (vSeed * 5 + 1) % 12 },
+          { x: -6.1, z: 0, minZ: -14, maxZ: 14, speed: 0.92, dir: -1, variant: (vSeed * 2 + 4) % 12 },
+          { x: -5.2, z: 6, minZ: -14, maxZ: 14, speed: 1.08, dir: 1, variant: (vSeed * 7 + 8) % 12 },
+          { x: -5.9, z: 11, minZ: -14, maxZ: 14, speed: 0.85, dir: -1, variant: (vSeed * 4 + 10) % 12 },
+          { x: 4.95, z: -10, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (vSeed * 6 + 2) % 12 },
+          { x: 5.5, z: -4, minZ: -14, maxZ: 14, speed: 0.94, dir: -1, variant: (vSeed * 3 + 5) % 12 },
+          { x: 6.1, z: 2, minZ: -14, maxZ: 14, speed: 1.12, dir: 1, variant: (vSeed * 5 + 7) % 12 },
+          { x: 5.2, z: 8, minZ: -14, maxZ: 14, speed: 0.96, dir: -1, variant: (vSeed * 2 + 9) % 12 },
+          { x: 5.8, z: 12, minZ: -14, maxZ: 14, speed: 1.02, dir: 1, variant: (vSeed + 11) % 12 },
         ]);
         elev?.addWalkers?.(walkers);
       }
       if (sharedMats.traffic) {
         const ambient = [];
         const scootA = sharedMats.traffic.buildScooter({
-          deliveryColor: index % 2 === 0 ? 0xffc400 : 0x00a8ff,
-          riderJacket: index % 2 === 0 ? 0xffb700 : 0x0090e6,
+          deliveryColor: vSeed % 2 === 0 ? 0xffc400 : 0x00a8ff,
+          riderJacket: vSeed % 2 === 0 ? 0xffb700 : 0x0090e6,
         });
         scootA.position.set(3.3, 0, -5);
         chunkGroup.add(scootA);
-        ambient.push({ mesh: scootA, minZ: -14, maxZ: 14, speed: 6.0, dir: -1, offset: (index * 7) % 28, sway: true });
+        ambient.push({ mesh: scootA, minZ: -14, maxZ: 14, speed: 6.0, dir: -1, offset: (vSeed * 7) % 28, sway: true });
 
         const scootB = sharedMats.traffic.buildScooter({
-          deliveryColor: index % 2 === 0 ? 0x00a8ff : 0xffc400,
-          riderJacket: index % 2 === 0 ? 0x0090e6 : 0xffb700,
+          deliveryColor: vSeed % 2 === 0 ? 0x00a8ff : 0xffc400,
+          riderJacket: vSeed % 2 === 0 ? 0x0090e6 : 0xffb700,
         });
         scootB.position.set(-3.3, 0, 6);
         scootB.rotation.y = Math.PI;
         chunkGroup.add(scootB);
-        ambient.push({ mesh: scootB, minZ: -14, maxZ: 14, speed: 5.6, dir: 1, offset: (index * 13) % 28, sway: true });
+        ambient.push({ mesh: scootB, minZ: -14, maxZ: 14, speed: 5.6, dir: 1, offset: (vSeed * 13) % 28, sway: true });
         elev?.addAmbientMovers?.(ambient);
       }
     }

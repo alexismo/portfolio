@@ -2,8 +2,9 @@ import * as THREE from "three";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 import { createPS1Material } from "../../ps1/ps1-material.js";
 import { TRICK_BY_ID } from "../tricks/trick-registry.js";
+import { LANE_X } from "../constants.js";
 
-export const LANE_X = [-2.1, 0, 2.1];
+export { LANE_X };
 const LANE_SPRING_K = 280;
 const LANE_SPRING_C = 28;
 

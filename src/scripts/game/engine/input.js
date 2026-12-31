@@ -1,5 +1,5 @@
-const MIN_SWIPE_PX = 28;
-const MAX_SWIPE_MS = 280;
+const MIN_SWIPE_PX = 24;
+const MAX_SWIPE_MS = 420;
 const AXIS_DOMINANCE = 1.35;
 
 const EMPTY_BUTTONS = {
@@ -338,19 +338,23 @@ export function createInputController(
       setInputSource("touch");
     }
     if (mode !== "gameplay") return;
-    if (e.target?.closest?.('button, a, [role="radio"], dialog, [role="dialog"]')) return;
+    if (e.target?.closest?.('button, a, [role="radio"], [role="slider"], dialog, [role="dialog"]')) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
+    const now = performance.now();
+    if (activePointer !== null && now - activePointer.startT > 1500) {
+      activePointer = null;
+    }
     if (activePointer !== null) return;
     activePointer = {
       id: e.pointerId,
       startX: e.clientX,
       startY: e.clientY,
-      startT: performance.now(),
+      startT: now,
       fired: false,
     };
   };
 
-  const onPointerMove = (e) => {
+  const evaluateSwipe = (e) => {
     if (!activePointer || e.pointerId !== activePointer.id) return;
     if (activePointer.fired || mode !== "gameplay") return;
 
@@ -373,9 +377,26 @@ export function createInputController(
     }
   };
 
-  const endPointer = (e) => {
+  const onPointerMove = (e) => {
+    evaluateSwipe(e);
+  };
+
+  const onPointerUp = (e) => {
+    if (!activePointer || e.pointerId !== activePointer.id) return;
+    evaluateSwipe(e);
+    activePointer = null;
+  };
+
+  const onPointerCancel = (e) => {
     if (!activePointer || e.pointerId !== activePointer.id) return;
     activePointer = null;
+  };
+
+  const onTouchMove = (e) => {
+    if (mode !== "gameplay" && mode !== "gesture") return;
+    if (!e.cancelable) return;
+    if (e.target?.closest?.(".skate-complete-card, .skate-dialog")) return;
+    e.preventDefault();
   };
 
   const onKeyDown = (e) => {
@@ -677,9 +698,10 @@ export function createInputController(
   };
 
   targetEl?.addEventListener?.("pointerdown", onPointerDown);
+  targetEl?.addEventListener?.("touchmove", onTouchMove, { passive: false });
   window?.addEventListener?.("pointermove", onPointerMove, { passive: true });
-  window?.addEventListener?.("pointerup", endPointer);
-  window?.addEventListener?.("pointercancel", endPointer);
+  window?.addEventListener?.("pointerup", onPointerUp);
+  window?.addEventListener?.("pointercancel", onPointerCancel);
   window?.addEventListener?.("keydown", onKeyDown);
   window?.addEventListener?.("keyup", onKeyUp);
   window?.addEventListener?.("blur", onWindowBlur);
@@ -709,9 +731,10 @@ export function createInputController(
 
   const dispose = () => {
     targetEl?.removeEventListener?.("pointerdown", onPointerDown);
+    targetEl?.removeEventListener?.("touchmove", onTouchMove);
     window?.removeEventListener?.("pointermove", onPointerMove);
-    window?.removeEventListener?.("pointerup", endPointer);
-    window?.removeEventListener?.("pointercancel", endPointer);
+    window?.removeEventListener?.("pointerup", onPointerUp);
+    window?.removeEventListener?.("pointercancel", onPointerCancel);
     window?.removeEventListener?.("keydown", onKeyDown);
     window?.removeEventListener?.("keyup", onKeyUp);
     window?.removeEventListener?.("blur", onWindowBlur);

@@ -2,10 +2,11 @@ import * as THREE from "three";
 import { createPS1Material } from "../../ps1/ps1-material.js";
 import { LANE_X } from "../entities/skater.js";
 import { createGrayboxObstacleFactory } from "../entities/obstacles.js";
+import { MOVING_ACTIVATE_DIST } from "../constants.js";
 
 export const CHUNK_LENGTH = 30;
 export const GRAYBOX_TRACK_LENGTH = 1200; // 40 chunks
-const CHUNKS_BEHIND = 1;
+const CHUNKS_BEHIND = 2;
 const CHUNKS_AHEAD = 7;
 const POST_FINISH_CHUNKS = 5;
 const sourceMaterials = new WeakMap();
@@ -172,6 +173,7 @@ export function createTrackStreamer({
   worldUniforms,
   levelDef = null,
   levelGltf = null,
+  runData = null,
   trackLength = GRAYBOX_TRACK_LENGTH,
   onMovingApproach,
 }) {
@@ -296,9 +298,11 @@ export function createTrackStreamer({
     const specs =
       index >= totalChunks
         ? []
-        : levelDef?.getChunkSpecs
-          ? levelDef.getChunkSpecs(index, totalChunks)
-          : buildGrayboxChunkSpecs(index, totalChunks);
+        : runData?.getChunkSpecs
+          ? runData.getChunkSpecs(index, totalChunks)
+          : levelDef?.getChunkSpecs
+            ? levelDef.getChunkSpecs(index, totalChunks)
+            : buildGrayboxChunkSpecs(index, totalChunks);
     const obstacles = [];
     const kickers = [];
     const rails = [];
@@ -307,6 +311,7 @@ export function createTrackStreamer({
 
     if (levelDef?.buildChunkScenery && index >= 0 && index <= totalChunks + POST_FINISH_CHUNKS) {
       levelDef.buildChunkScenery(index, chunkGroup, templateMap, worldUniforms, sharedMats, {
+        seed: runData?.seed ?? 0,
         startZ,
         endZ,
         centerZ,
@@ -318,7 +323,13 @@ export function createTrackStreamer({
           if (Array.isArray(list)) walkers.push(...list);
         },
         addAmbientMovers: (list) => {
-          if (Array.isArray(list)) ambientMovers.push(...list);
+          if (!Array.isArray(list)) return;
+          for (const m of list) {
+            m.worldZ = centerZ + (m.mesh?.position?.z ?? 0);
+            m.chunkCenterZ = centerZ;
+            m.chunkCenterY = centerY;
+            ambientMovers.push(m);
+          }
         },
       });
     } else if (index < totalChunks) {
@@ -412,11 +423,16 @@ export function createTrackStreamer({
         for (const obs of chunk.obstacles) {
           if (obs.kind !== "moving" || !obs.moveSpeed || !obs.mesh) continue;
           const dist = Math.abs(obs.worldZ - skaterZ);
-          if (dist < 75 && !obs.bellPlayed) {
+          if (
+            dist < 58 &&
+            !obs.bellPlayed &&
+            obs.moveSpeed > 0 &&
+            (obs.halfZ ?? 1.5) >= 1.6
+          ) {
             obs.bellPlayed = true;
             onMovingApproach?.(obs);
           }
-          if (dist < 110) {
+          if (dist < MOVING_ACTIVATE_DIST) {
             obs.worldZ += obs.moveSpeed * simDt;
             obs.mesh.position.z = obs.worldZ - obs.chunkCenterZ;
             obs.mesh.position.y = getGroundHeight(obs.worldZ) - obs.chunkCenterY;
@@ -436,13 +452,19 @@ export function createTrackStreamer({
         sharedMats.peds.updateWalkers(chunk.walkers, elapsed);
       }
       for (const m of chunk.ambientMovers) {
-        const span = m.maxZ - m.minZ;
-        if (span <= 0) continue;
-        const raw = (m.offset + m.dir * elapsed * m.speed) % span;
-        const wrapped = raw < 0 ? raw + span : raw;
-        m.mesh.position.z = m.minZ + wrapped;
-        if (m.sway) {
-          m.mesh.rotation.z = Math.sin(elapsed * 5.2 + m.offset) * 0.045;
+        if (simDt > 0 && Math.abs(m.worldZ - skaterZ) < 95) {
+          m.worldZ += m.dir * m.speed * simDt;
+          m.mesh.position.z = m.worldZ - m.chunkCenterZ;
+          if (hasElevation) {
+            m.mesh.position.y = getGroundHeight(m.worldZ) - m.chunkCenterY;
+            m.mesh.rotation.x = Math.atan2(
+              getGroundHeight(m.worldZ - 1.5) - getGroundHeight(m.worldZ + 1.5),
+              3.0
+            );
+          }
+        }
+        if (m.sway && m.mesh) {
+          m.mesh.rotation.z = Math.sin(elapsed * 5.2 + (m.offset || 0)) * 0.045;
         }
       }
     }

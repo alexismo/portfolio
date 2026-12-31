@@ -176,13 +176,16 @@ export function createGrayboxObstacleFactory(worldUniforms) {
       };
     }
     if (spec.kind === "moving") {
+      const halfZ = spec.halfZ ?? 1.48;
+      const halfX = spec.halfX ?? 0.8;
+      const maxY = spec.colliderMaxY ?? 2.05;
       return {
-        minX: cx - 0.8,
-        maxX: cx + 0.8,
+        minX: cx - halfX,
+        maxX: cx + halfX,
         minY: groundY,
-        maxY: groundY + 2.05,
-        minZ: worldZ - 1.48,
-        maxZ: worldZ + 1.48,
+        maxY: groundY + maxY,
+        minZ: worldZ - halfZ,
+        maxZ: worldZ + halfZ,
       };
     }
     return null;

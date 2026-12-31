@@ -12,7 +12,9 @@ import { createCollectibleManager } from "./entities/collectibles.js";
 import { aabbIntersects } from "./entities/obstacles.js";
 import { createTrackStreamer, prepareLevelTemplates } from "./levels/track-streamer.js";
 import { LEVELS, LEVEL_BY_ID } from "./levels/level-registry.js";
-import { TRICK_BY_ID } from "./tricks/trick-registry.js";
+import { createLevelGenClient } from "./levels/level-gen-client.js";
+import { TRICK_BY_ID, AIR_TRICK_IDS } from "./tricks/trick-registry.js";
+import { createTrickBag } from "./tricks/trick-bag.js";
 import { createGestureOverlay } from "./tricks/gesture-overlay.js";
 import { createGestureRecognizer } from "./tricks/gesture-recognizer.js";
 
@@ -49,7 +51,7 @@ export async function initSkateGame() {
   const appEl = document.getElementById("skate-app");
   const viewportEl = document.getElementById("skate-viewport");
   const uiLayerEl = document.getElementById("skate-ui-layer");
-  const gestureCanvas = document.getElementById("skate-gesture-canvas");
+  const gestureOverlayEl = document.getElementById("skate-gesture-overlay");
   const loadingEl = document.getElementById("skate-loading-screen");
   const startEl = document.getElementById("skate-start-screen");
   const hudEl = document.getElementById("skate-hud");
@@ -105,21 +107,27 @@ export async function initSkateGame() {
     return null;
   }
 
-  const gestureOverlay = gestureCanvas ? createGestureOverlay(gestureCanvas) : null;
   const uiCanvas = await createPS1UiCanvas({
     appEl,
     uiLayerEl,
     pixelHeight: 400,
     ps1Enabled: gameRenderer.isPS1Enabled(),
   });
+  const gestureOverlay = gestureOverlayEl
+    ? createGestureOverlay(gestureOverlayEl, { onDirty: () => uiCanvas.markDirty() })
+    : null;
 
   let activeLevel = LEVELS[0];
+  let activeRunSeed = null;
   let collectiblesGltf = null;
   let track = null;
   let collectibles = null;
   let skater = null;
   let heroScene = null;
   let heroRequestId = 0;
+  let lastBellAtMs = 0;
+  const trickBag = createTrickBag(AIR_TRICK_IDS);
+  const levelGen = createLevelGenClient();
 
   let state = "boot-loading";
   let activeSkinId = getSavedSkinId();
@@ -185,7 +193,6 @@ export async function initSkateGame() {
 
   const onSliderDown = (e) => {
     sliderPointerId = e.pointerId;
-    balanceSliderEl?.setPointerCapture?.(e.pointerId);
     updateSliderFromPointer(e.clientX);
   };
   const onSliderMove = (e) => {
@@ -200,9 +207,9 @@ export async function initSkateGame() {
     balanceSliderEl?.setAttribute("aria-valuenow", "0");
   };
   balanceSliderEl?.addEventListener("pointerdown", onSliderDown);
-  balanceSliderEl?.addEventListener("pointermove", onSliderMove);
-  balanceSliderEl?.addEventListener("pointerup", onSliderUp);
-  balanceSliderEl?.addEventListener("pointercancel", onSliderUp);
+  window.addEventListener("pointermove", onSliderMove, { passive: true });
+  window.addEventListener("pointerup", onSliderUp);
+  window.addEventListener("pointercancel", onSliderUp);
 
   const startRailGrind = (rail) => {
     if (!skater || !track || !rail) return;
@@ -310,8 +317,6 @@ export async function initSkateGame() {
   // HUD refs
   let hudScoreEl = null;
   let hudComboEl = null;
-  let hudDistEl = null;
-  let hudPickupsEl = null;
   let hudProgressFill = null;
   let hudWordSlots = [];
 
@@ -364,16 +369,9 @@ export async function initSkateGame() {
       hudComboEl.textContent = `×${combo}`;
       hudComboEl.hidden = combo <= 1;
     }
-    if (hudDistEl) {
-      hudDistEl.textContent = `${Math.floor(distance)} / ${trackLen} m`;
-    }
     if (hudProgressFill) {
       const pct = Math.min(100, Math.max(0, (distance / trackLen) * 100));
       hudProgressFill.style.width = `${pct.toFixed(1)}%`;
-    }
-    if (hudPickupsEl && collectibles) {
-      const c = collectibles.getCounts();
-      hudPickupsEl.textContent = `${c.pickupsCollected}/${c.pickupsTotal}`;
     }
     uiCanvas.markDirty();
   };
@@ -413,10 +411,12 @@ export async function initSkateGame() {
     trickCam.holdTimer = 2.4;
     trickCam.landLinger = -1;
 
-    if (ctx.kicker.stage2Trick && TRICK_BY_ID[ctx.kicker.stage2Trick]) {
+    const stage2TrickId = ctx.kicker.stage2Trick || trickBag.draw();
+    if (stage2TrickId && TRICK_BY_ID[stage2TrickId]) {
       kickerCtx = {
         stage: 0,
         kicker: ctx.kicker,
+        stage2TrickId,
         trick: null,
         remainingRealSec: 0,
         comboPoints: pts,
@@ -458,7 +458,11 @@ export async function initSkateGame() {
     const totalComboPts = (ctx.comboPoints + trick.basePoints) * combo;
     score += totalComboPts - ctx.comboPoints;
 
-    skater?.startAirTrick(trick, ctx.kicker.heightBoost || 1);
+    const airBoost =
+      trick.tier >= 3
+        ? Math.max(1.25, ctx.kicker.heightBoost || 1.15)
+        : ctx.kicker.heightBoost || 1.15;
+    skater?.startAirTrick(trick, airBoost);
     showToast(`OLLIE + ${trick.shortLabel} ×${combo}`, 1350);
     trickCam.mode = "stage2-showcase";
     trickCam.holdTimer = 2.6;
@@ -477,9 +481,10 @@ export async function initSkateGame() {
     input.setMode("gameplay");
   };
 
-  const gestureRecognizer = gestureCanvas
+  const gestureRecognizer = gestureOverlayEl
     ? createGestureRecognizer({
-        canvasEl: gestureCanvas,
+        canvasEl: gestureOverlayEl,
+        targetEl: appEl,
         isKeyboardAssistEnabled: () => keyboardAssist,
         onStrokeUpdate: (pointers, locked) => gestureOverlay?.setStrokes(pointers, locked),
         onInputProgress: (progress) => gestureOverlay?.setInputProgress(progress),
@@ -533,7 +538,7 @@ export async function initSkateGame() {
   };
 
   const beginStage2AirTrick = (prevCtx) => {
-    const trick = TRICK_BY_ID[prevCtx.kicker.stage2Trick];
+    const trick = TRICK_BY_ID[prevCtx.stage2TrickId || prevCtx.kicker?.stage2Trick];
     if (!trick) {
       kickerCtx = null;
       return;
@@ -631,7 +636,7 @@ export async function initSkateGame() {
     track = null;
   };
 
-  const mountLevel = (levelDef, levelGltf = null) => {
+  const mountLevel = (levelDef, levelGltf = null, { seed } = {}) => {
     disposeHeroScene();
     disposeActiveLevel();
     activeLevel = levelDef;
@@ -639,13 +644,21 @@ export async function initSkateGame() {
       gameRenderer.setEnvironment(levelDef.environment);
     }
 
+    const runData = levelGen.takeRun(levelDef.id, { seed });
+    activeRunSeed = runData?.seed ?? null;
+
     track = createTrackStreamer({
       scene: gameRenderer.scene,
       worldUniforms: gameRenderer.worldUniforms,
       levelDef,
       levelGltf,
+      runData,
       onMovingApproach: () => {
-        audio.play("shanghai-tram-bell", { bus: "world", volume: 0.78 });
+        const now = performance.now();
+        if (now - lastBellAtMs >= 2600) {
+          lastBellAtMs = now;
+          audio.play("car-honk", { bus: "world", volume: 0.72 });
+        }
       },
     });
     audio.setCityAmbience(levelDef.id);
@@ -655,9 +668,9 @@ export async function initSkateGame() {
       worldUniforms: gameRenderer.worldUniforms,
       collectiblesGltf,
       pickupMeshName: levelDef.pickupMeshName,
-      pickups: levelDef.pickups || [],
+      pickups: runData ? runData.pickups : levelDef.pickups || [],
       word: levelDef.word || "",
-      wordLetters: levelDef.wordLetters || [],
+      wordLetters: runData ? runData.wordLetters : levelDef.wordLetters || [],
       onPickup: ({ points, streak }) => {
         score += points;
         audio.playPickup(streak);
@@ -684,12 +697,6 @@ export async function initSkateGame() {
   };
 
   const syncPauseButtons = () => {
-    const ps1Btn = pauseDialog?.querySelector('[data-pause-action="toggle-ps1"]');
-    if (ps1Btn) {
-      const on = gameRenderer.isPS1Enabled();
-      ps1Btn.setAttribute("aria-pressed", String(on));
-      ps1Btn.textContent = on ? "PS1 FX: On" : "PS1 FX: Off";
-    }
     const assistBtn = pauseDialog?.querySelector('[data-pause-action="toggle-assist"]');
     if (assistBtn) {
       assistBtn.setAttribute("aria-pressed", String(keyboardAssist));
@@ -883,12 +890,6 @@ export async function initSkateGame() {
       audio.setPaused(false);
       audio.play("ui-confirm", { bus: "ui", volume: 0.85 });
       startLevelRun(activeLevel);
-    } else if (action === "toggle-ps1") {
-      gameRenderer.setPS1Enabled(!gameRenderer.isPS1Enabled());
-      uiCanvas.setPS1Enabled(gameRenderer.isPS1Enabled());
-      audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
-      syncPauseButtons();
-      syncStartButtons();
     } else if (action === "toggle-assist") {
       keyboardAssist = !keyboardAssist;
       audio.play("ui-toggle", { bus: "ui", volume: 0.72 });
@@ -918,32 +919,22 @@ export async function initSkateGame() {
       <div class="skate-hud-bar">
         <div class="skate-hud-score-col">
           <div class="skate-hud-score">0</div>
-          <div class="skate-hud-sub">0 / ${activeLevel.trackLength} m</div>
         </div>
         <div class="skate-hud-word" aria-label="Word letters ${activeLevel.word}">${wordHtml}</div>
         <div class="skate-hud-right">
           <span class="skate-hud-badge" data-hud-combo hidden>×1</span>
-          <span class="skate-hud-badge" data-hud-pickups>0/0</span>
           <button type="button" class="skate-pill skate-pill--icon" data-hud-pause aria-label="Pause game">II</button>
         </div>
       </div>
     `;
     hudScoreEl = hudEl.querySelector(".skate-hud-score");
     hudComboEl = hudEl.querySelector("[data-hud-combo]");
-    hudPickupsEl = hudEl.querySelector("[data-hud-pickups]");
-    hudDistEl = hudEl.querySelector(".skate-hud-sub");
     hudProgressFill = hudEl.querySelector(".skate-hud-progress-fill");
     hudWordSlots = Array.from(hudEl.querySelectorAll(".skate-word-slot"));
     hudEl.querySelector("[data-hud-pause]")?.addEventListener("click", openPause);
   };
 
   const syncStartButtons = () => {
-    const ps1Btn = startEl?.querySelector("[data-start-ps1]");
-    if (ps1Btn) {
-      const on = gameRenderer.isPS1Enabled();
-      ps1Btn.setAttribute("aria-pressed", String(on));
-      ps1Btn.textContent = on ? "PS1 FX" : "Smooth";
-    }
     const assistBtn = startEl?.querySelector("[data-start-assist]");
     if (assistBtn) {
       assistBtn.setAttribute("aria-pressed", String(keyboardAssist));
@@ -1120,7 +1111,7 @@ export async function initSkateGame() {
       <div class="skate-start-bottom">
         <div class="thps-city-carousel">
           <button type="button" class="thps-carousel-arrow thps-carousel-arrow--prev" data-carousel-prev tabindex="-1" aria-label="Previous city">
-            <svg viewBox="0 0 36 44" aria-hidden="true" focusable="false">
+            <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
               <defs>
                 <linearGradient id="thps-arrow-grad-l" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stop-color="#ff8c33" />
@@ -1128,8 +1119,8 @@ export async function initSkateGame() {
                   <stop offset="100%" stop-color="#a82406" />
                 </linearGradient>
               </defs>
-              <path d="M29 5 L29 14 L34 14 L34 30 L29 30 L29 39 L5 22 Z" fill="url(#thps-arrow-grad-l)" stroke="#05070b" stroke-width="3.2" stroke-linejoin="miter" />
-              <path d="M26 10 L10 22 L26 16 Z" fill="#ffd8a8" opacity="0.55" />
+              <path d="M7 32 L53 6 L42 32 L53 58 Z" fill="url(#thps-arrow-grad-l)" stroke="#05070b" stroke-width="5" stroke-linejoin="round" />
+              <path d="M13 32 L47 13 L39 32 Z" fill="#ffd8a8" opacity="0.45" />
             </svg>
           </button>
           <div class="thps-carousel-frame">
@@ -1138,7 +1129,7 @@ export async function initSkateGame() {
             </div>
           </div>
           <button type="button" class="thps-carousel-arrow thps-carousel-arrow--next" data-carousel-next tabindex="-1" aria-label="Next city">
-            <svg viewBox="0 0 36 44" aria-hidden="true" focusable="false">
+            <svg viewBox="0 0 64 64" aria-hidden="true" focusable="false">
               <defs>
                 <linearGradient id="thps-arrow-grad-r" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stop-color="#ff8c33" />
@@ -1146,8 +1137,8 @@ export async function initSkateGame() {
                   <stop offset="100%" stop-color="#a82406" />
                 </linearGradient>
               </defs>
-              <path d="M7 5 L7 14 L2 14 L2 30 L7 30 L7 39 L31 22 Z" fill="url(#thps-arrow-grad-r)" stroke="#05070b" stroke-width="3.2" stroke-linejoin="miter" />
-              <path d="M10 10 L26 22 L10 16 Z" fill="#ffd8a8" opacity="0.55" />
+              <path d="M57 32 L11 6 L22 32 L11 58 Z" fill="url(#thps-arrow-grad-r)" stroke="#05070b" stroke-width="5" stroke-linejoin="round" />
+              <path d="M51 32 L17 13 L25 32 Z" fill="#ffd8a8" opacity="0.45" />
             </svg>
           </button>
           <p class="visually-hidden" role="status" aria-live="polite" data-city-status></p>
@@ -1326,9 +1317,7 @@ export async function initSkateGame() {
     grindCtx = null;
     hideGrindUi();
     if (loader.hasCached(levelDef.landmarksUrl)) {
-      if (!track || activeLevel.id !== levelDef.id) {
-        mountLevel(levelDef, loader.getCached(levelDef.landmarksUrl));
-      }
+      mountLevel(levelDef, loader.getCached(levelDef.landmarksUrl));
       beginCountdown();
       return;
     }
@@ -1793,6 +1782,9 @@ export async function initSkateGame() {
       return {
         state,
         level: activeLevel.id,
+        runSeed: activeRunSeed,
+        levelGenStatus: levelGen.getStatus(),
+        trickBagRemaining: trickBag.remaining(),
         skin: activeSkinId,
         ps1Enabled: gameRenderer.isPS1Enabled(),
         rendererBackend: gameRenderer.getBackend?.() || "webgl2",
@@ -1896,6 +1888,7 @@ export async function initSkateGame() {
       buildStartScreenDOM();
       loadingScreen.hide();
       setState("start-screen");
+      levelGen.prewarmAll();
       if (input.getInputSource() !== "touch") {
         menuNav.focusDefault({ notify: false });
       }
@@ -1920,9 +1913,9 @@ export async function initSkateGame() {
     grindCtx = null;
     hideGrindUi();
     balanceSliderEl?.removeEventListener("pointerdown", onSliderDown);
-    balanceSliderEl?.removeEventListener("pointermove", onSliderMove);
-    balanceSliderEl?.removeEventListener("pointerup", onSliderUp);
-    balanceSliderEl?.removeEventListener("pointercancel", onSliderUp);
+    window.removeEventListener("pointermove", onSliderMove);
+    window.removeEventListener("pointerup", onSliderUp);
+    window.removeEventListener("pointercancel", onSliderUp);
     window.removeEventListener("pointerdown", onFirstUserGesture);
     window.removeEventListener("pointerdown", onPointerDownFocus);
     window.removeEventListener("keydown", onFirstUserGesture);
@@ -1934,6 +1927,7 @@ export async function initSkateGame() {
     skater?.dispose();
     disposeHeroScene();
     disposeActiveLevel();
+    levelGen.dispose();
     loader.dispose();
     uiCanvas.dispose();
     gameRenderer.dispose();

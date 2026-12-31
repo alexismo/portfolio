@@ -3,8 +3,10 @@ import { createPS1Material } from "../../ps1/ps1-material.js";
 import { LANE_X } from "../entities/skater.js";
 import { createPedestrianFactory } from "./pedestrians.js";
 import { createCityTrafficFactory } from "./city-traffic.js";
+import { generateProceduralRun } from "./level-generator.js";
+import { UMEA_LENGTH, UMEA_PROCEDURAL_CONFIG } from "./city-procedural-configs.js";
 
-export const UMEA_LENGTH = 1450;
+export { UMEA_LENGTH };
 const CHUNK_LEN = 30;
 
 function createUmeaRoadTexture() {
@@ -55,118 +57,7 @@ function createUmeaRoadTexture() {
   return tex;
 }
 
-function addRibbon(out, lane, zStart, zEnd, step = 6.5, baseY = 0.65) {
-  for (let z = zStart; z >= zEnd; z -= step) {
-    out.push({ x: LANE_X[lane], y: baseY, z });
-  }
-}
-
-function addKickerArc(out, lane, lipZ, heightBoost = 1.0, count = 5) {
-  const halfSpan = 7.5 * Math.sqrt(heightBoost);
-  const peakY = 3.15 * heightBoost * heightBoost * 0.96;
-  for (let i = 0; i < count; i += 1) {
-    const t = i / (count - 1);
-    const z = lipZ - 0.5 - t * (halfSpan * 2);
-    const arc = Math.sin(t * Math.PI);
-    out.push({ x: LANE_X[lane], y: 0.85 + arc * peakY, z });
-  }
-}
-
-function addRailRibbon(out, lane, centerZ, length, railHeight = 0.74, step = 4.0) {
-  for (let z = centerZ + length * 0.42; z >= centerZ - length * 0.42; z -= step) {
-    out.push({ x: LANE_X[lane], y: railHeight + 0.65, z });
-  }
-}
-
-// Hand-authored Umeå obstacles, grind rails & bus squeeze corridors across 3 acts (49 chunks x 30m)
-const AUTHORED_SPECS = [
-  // Act 1: East Kungsgatan (0..450m)
-  { kind: "low", meshName: "Umea_GraniteBollard", lane: 0, worldZ: -64 },
-  { kind: "low", meshName: "Umea_CafePlanter", lane: 2, worldZ: -112 },
-  { kind: "low", meshName: "Umea_GraniteBollard", lane: 1, worldZ: -148 },
-  { kind: "rail", lane: 2, worldZ: -182, length: 18, height: 0.74 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 0, worldZ: -235, stage2Trick: "indy-grab", heightBoost: 1.05 },
-  { kind: "full", meshName: "Umea_DeliveryVan", lane: 2, worldZ: -286 },
-  { kind: "low", meshName: "Umea_CafePlanter", lane: 0, worldZ: -312 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 1, worldZ: -360, stage2Trick: "pop-shuvit", heightBoost: 1.05 }, // E!
-  { kind: "high", meshName: "Umea_LightCableArch", lane: 2, worldZ: -416 },
-  { kind: "rail", lane: 0, worldZ: -446, length: 20, height: 0.74 },
-
-  // Act 2: Central Kungsgatan / Galleria (450..1000m)
-  { kind: "full", meshName: "Umea_DeliveryVan", lane: 0, worldZ: -486 },
-  { kind: "low", meshName: "Umea_GraniteBollard", lane: 2, worldZ: -518 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 2, worldZ: -572, stage2Trick: "kickflip", heightBoost: 1.08 }, // S!
-  // Bus Squeeze Corridor #1 (Central Kungsgatan): only center lane 1 open
-  { kind: "full", meshName: "Umea_CityBus", lane: 0, worldZ: -632, halfZ: 3.1 },
-  { kind: "full", meshName: "Umea_CityBus", lane: 2, worldZ: -632, halfZ: 3.1 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 1, worldZ: -720, stage2Trick: "180-360-spin", heightBoost: 1.24 }, // First 2-finger spin!
-  { kind: "high", meshName: "Umea_LightCableArch", lane: 1, worldZ: -802 }, // I right after!
-  { kind: "rail", lane: 2, worldZ: -862, length: 20, height: 0.74 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 0, worldZ: -915, stage2Trick: "180-360-spin", heightBoost: 1.26 },
-  { kind: "full", meshName: "Umea_DeliveryVan", lane: 2, worldZ: -956 },
-
-  // Act 3: Rådhusesplanaden Approach (1000..1450m)
-  // Bus Squeeze Corridor #2 (Rådhusesplanaden): only left lane 0 open
-  { kind: "full", meshName: "Umea_CityBus", lane: 1, worldZ: -1028, halfZ: 3.1 },
-  { kind: "full", meshName: "Umea_CityBus", lane: 2, worldZ: -1028, halfZ: 3.1 },
-  { kind: "high", meshName: "Umea_LightCableArch", lane: 0, worldZ: -1072 },
-  { kind: "high", meshName: "Umea_LightCableArch", lane: 2, worldZ: -1072 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 1, worldZ: -1132, stage2Trick: "180-360-spin", heightBoost: 1.26 }, // G framing Rådhuset!
-  { kind: "full", meshName: "Umea_DeliveryVan", lane: 0, worldZ: -1205 },
-  { kind: "low", meshName: "Umea_GraniteBollard", lane: 2, worldZ: -1228 },
-  { kind: "kicker", meshName: "Umea_TimberKicker", lane: 2, worldZ: -1275, stage2Trick: "heelflip", heightBoost: 1.08 },
-  { kind: "rail", lane: 0, worldZ: -1328, length: 20, height: 0.74 },
-  { kind: "low", meshName: "Umea_CafePlanter", lane: 2, worldZ: -1382 },
-];
-
-function buildPickups() {
-  const out = [];
-  // Act 1
-  addRibbon(out, 1, -35, -75, 6.5);
-  addRibbon(out, 2, -84, -104, 6.5);
-  addRibbon(out, 1, -122, -138, 6.5);
-  addRailRibbon(out, 2, -182, 18);
-  addKickerArc(out, 0, -235, 1.05, 5);
-  addRibbon(out, 1, -264, -304, 6.8);
-  addRibbon(out, 1, -318, -348, 6.5);
-  addKickerArc(out, 1, -360, 1.05, 5);
-  addRibbon(out, 0, -390, -424, 7.0);
-  addRailRibbon(out, 0, -446, 20);
-
-  // Act 2
-  addRibbon(out, 2, -470, -504, 6.8);
-  addRibbon(out, 2, -530, -560, 6.8);
-  addKickerArc(out, 2, -572, 1.08, 5);
-  addRibbon(out, 1, -604, -672, 6.8); // guides through bus squeeze #1
-  addRibbon(out, 1, -686, -708, 7.0);
-  addKickerArc(out, 1, -720, 1.24, 5);
-  addRibbon(out, 1, -758, -792, 6.8);
-  addRailRibbon(out, 2, -862, 20);
-  addKickerArc(out, 0, -915, 1.26, 5);
-  addRibbon(out, 1, -950, -996, 6.8);
-
-  // Act 3
-  addRibbon(out, 0, -1004, -1062, 6.8); // guides through bus squeeze #2
-  addRibbon(out, 1, -1080, -1120, 7.0);
-  addKickerArc(out, 1, -1132, 1.26, 5);
-  addRibbon(out, 2, -1172, -1216, 6.8);
-  addRibbon(out, 2, -1240, -1264, 6.5);
-  addKickerArc(out, 2, -1275, 1.08, 5);
-  addRailRibbon(out, 0, -1328, 20);
-  addRibbon(out, 1, -1356, -1425, 6.8);
-
-  return out;
-}
-
-// Exact 6 letters spelling "DESIGN" (kicker letters matched to real Ollie apex sy)
-const WORD_LETTERS = [
-  { index: 0, char: "D", x: LANE_X[1], y: 1.05, z: -170 },   // ground after bollard hop
-  { index: 1, char: "E", x: LANE_X[1], y: 3.95, z: -368 },   // pop-shuvit kicker (-360, boost 1.05)
-  { index: 2, char: "S", x: LANE_X[2], y: 4.20, z: -580 },   // kickflip kicker (-572, boost 1.08)
-  { index: 3, char: "I", x: LANE_X[1], y: 1.05, z: -816 },   // right after LightCableArch duck (-802)
-  { index: 4, char: "G", x: LANE_X[1], y: 5.45, z: -1143 },  // 180-360-spin kicker (-1132, boost 1.26)
-  { index: 5, char: "N", x: LANE_X[1], y: 1.05, z: -1340 },  // final crown sprint into finish arch
-];
+const DEFAULT_UMEA_RUN = generateProceduralRun(UMEA_PROCEDURAL_CONFIG, { seed: 901001 });
 
 function cloneTemplate(templateMap, name) {
   const proto = templateMap.get(name);
@@ -184,8 +75,10 @@ export const UMEA_LEVEL = {
   pickupMeshName: "Collectible_Crown",
   pickupLabel: "Crowns",
   word: "DESIGN",
-  wordLetters: WORD_LETTERS,
-  pickups: buildPickups(),
+  proceduralConfig: UMEA_PROCEDURAL_CONFIG,
+  createRun: (seed) => generateProceduralRun(UMEA_PROCEDURAL_CONFIG, { seed }),
+  wordLetters: DEFAULT_UMEA_RUN.wordLetters,
+  pickups: DEFAULT_UMEA_RUN.pickups,
   hasElevation: false,
   environment: {
     skyId: "umea",
@@ -205,41 +98,36 @@ export const UMEA_LEVEL = {
   createRoadTexture: createUmeaRoadTexture,
 
   getChunkSpecs(chunkIndex) {
-    const startZ = -chunkIndex * CHUNK_LEN;
-    const endZ = startZ - CHUNK_LEN;
-    const out = [];
-    for (let i = 0; i < AUTHORED_SPECS.length; i += 1) {
-      const s = AUTHORED_SPECS[i];
-      if (s.worldZ <= startZ && s.worldZ > endZ) {
-        out.push({
-          id: `umea-${i}`,
-          kind: s.kind,
-          meshName: s.meshName,
-          lane: s.lane,
-          x: LANE_X[s.lane],
-          worldZ: s.worldZ,
-          localZ: s.worldZ - startZ,
-          length: s.length,
-          height: s.height,
-          halfZ: s.halfZ,
-          launchVy: 12.2 * (s.heightBoost || 1.0),
-          stage2Trick: s.stage2Trick ?? null,
-          heightBoost: s.heightBoost ?? 1.0,
-          triggerLead: 7.5,
-          triggered: false,
-          hit: false,
-        });
-      }
-    }
-    return out;
+    return DEFAULT_UMEA_RUN.getChunkSpecs(chunkIndex);
   },
 
   buildObstacleMesh(spec, templateMap, fallbackFactory, sharedMats) {
+    if (spec.meshName === "Umea_TrafficCar" && sharedMats?.traffic) {
+      const car = sharedMats.traffic.buildCar({
+        color: spec.carColor ?? 0xdbe3ec,
+        taxi: Boolean(spec.taxi),
+      });
+      if (spec.ry) car.rotation.y = spec.ry;
+      return car;
+    }
+    if (spec.meshName === "Umea_MovingCyclist" && sharedMats?.traffic) {
+      const cyclist = sharedMats.traffic.buildCyclist({
+        frameColor: spec.carColor ?? 0x2a6fb0,
+        jacketColor: 0x3b7a57,
+      });
+      if (spec.ry) cyclist.rotation.y = spec.ry;
+      return cyclist;
+    }
     if (spec.meshName === "Umea_CityBus" && sharedMats?.traffic) {
-      return sharedMats.traffic.buildCityBus({ livery: "umea" });
+      const bus = sharedMats.traffic.buildCityBus({ livery: "umea" });
+      if (spec.ry && spec.kind === "moving") bus.rotation.y = spec.ry;
+      return bus;
     }
     const mesh = cloneTemplate(templateMap, spec.meshName);
-    if (mesh) return mesh;
+    if (mesh) {
+      if (spec.ry && spec.kind === "moving") mesh.rotation.y = spec.ry;
+      return mesh;
+    }
     return fallbackFactory.buildMesh(spec.kind, spec);
   },
 
@@ -247,6 +135,7 @@ export const UMEA_LEVEL = {
     const zStart = -index * CHUNK_LEN;
     const isAct1 = zStart > -450;
     const isAct2 = zStart <= -450 && zStart > -1000;
+    const vSeed = (index + (ctx?.seed || 0)) >>> 0;
 
     // Non-overlapping flanking strips strictly outside curbs
     const flankMat = isAct1 || isAct2 ? sharedMats.plazaMat : sharedMats.parkMat;
@@ -260,7 +149,7 @@ export const UMEA_LEVEL = {
       for (const side of [-1, 1]) {
         const facade = cloneTemplate(
           templateMap,
-          (index + (side > 0 ? 1 : 0)) % 2 === 0 ? "Umea_NordicFacadeA" : "Umea_NordicFacadeB"
+          (vSeed + (side > 0 ? 1 : 0)) % 2 === 0 ? "Umea_NordicFacadeA" : "Umea_NordicFacadeB"
         );
         if (facade) {
           facade.position.set(side * 8.4, 0, side > 0 ? 3 : -3);
@@ -270,11 +159,11 @@ export const UMEA_LEVEL = {
         const birch = cloneTemplate(templateMap, "Umea_SilverBirch");
         if (birch) {
           birch.position.set(side * 5.8, 0, side > 0 ? -9 : 8);
-          birch.scale.setScalar(0.92 + (index % 3) * 0.12);
+          birch.scale.setScalar(0.92 + (vSeed % 3) * 0.12);
           chunkGroup.add(birch);
         }
       }
-      if (index % 3 === 1) {
+      if (vSeed % 3 === 1) {
         const rack = cloneTemplate(templateMap, "Umea_BikeRackRow");
         if (rack) {
           rack.position.set(-4.6, 0, -6);
@@ -285,7 +174,7 @@ export const UMEA_LEVEL = {
       for (const side of [-1, 1]) {
         const b = cloneTemplate(
           templateMap,
-          (index + (side > 0 ? 0 : 1)) % 3 === 0 ? "Umea_GalleriaFacade" : "Umea_NordicFacadeA"
+          (vSeed + (side > 0 ? 0 : 1)) % 3 === 0 ? "Umea_GalleriaFacade" : "Umea_NordicFacadeA"
         );
         if (b) {
           b.position.set(side * 8.8, 0, side > 0 ? 2 : -4);
@@ -293,7 +182,7 @@ export const UMEA_LEVEL = {
           chunkGroup.add(b);
         }
       }
-      if (index % 2 === 0) {
+      if (vSeed % 2 === 0) {
         const birch = cloneTemplate(templateMap, "Umea_SilverBirch");
         if (birch) {
           birch.position.set(5.9, 0, -7);
@@ -307,7 +196,7 @@ export const UMEA_LEVEL = {
           const birch = cloneTemplate(templateMap, "Umea_SilverBirch");
           if (birch) {
             birch.position.set(side * 6.8, 0, bz);
-            birch.scale.setScalar(1.0 + ((index + Math.abs(bz)) % 3) * 0.14);
+            birch.scale.setScalar(1.0 + ((vSeed + Math.abs(bz)) % 3) * 0.14);
             chunkGroup.add(birch);
           }
         }
@@ -316,10 +205,10 @@ export const UMEA_LEVEL = {
 
     if (sharedMats.peds) {
       const walkers = sharedMats.peds.spawnCrowd(chunkGroup, [
-        { x: -5.3, z: -8, minZ: -14, maxZ: 14, speed: 0.95, dir: -1, variant: (index * 2 + 1) % 12 },
-        { x: -5.9, z: 5, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (index * 4 + 3) % 12 },
-        { x: 5.3, z: -4, minZ: -14, maxZ: 14, speed: 0.9, dir: 1, variant: (index * 3 + 4) % 12 },
-        { x: 5.9, z: 8, minZ: -14, maxZ: 14, speed: 1.02, dir: -1, variant: (index * 5 + 7) % 12 },
+        { x: -5.3, z: -8, minZ: -14, maxZ: 14, speed: 0.95, dir: -1, variant: (vSeed * 2 + 1) % 12 },
+        { x: -5.9, z: 5, minZ: -14, maxZ: 14, speed: 1.05, dir: 1, variant: (vSeed * 4 + 3) % 12 },
+        { x: 5.3, z: -4, minZ: -14, maxZ: 14, speed: 0.9, dir: 1, variant: (vSeed * 3 + 4) % 12 },
+        { x: 5.9, z: 8, minZ: -14, maxZ: 14, speed: 1.02, dir: -1, variant: (vSeed * 5 + 7) % 12 },
       ]);
       ctx?.addWalkers?.(walkers);
     }

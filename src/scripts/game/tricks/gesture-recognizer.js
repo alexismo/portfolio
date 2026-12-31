@@ -168,6 +168,7 @@ export function scoreStrokeAgainstTemplate(rawUserPoints, templateNormalizedPts)
  */
 export function createGestureRecognizer({
   canvasEl,
+  targetEl,
   onMatch,
   onStrokeUpdate,
   onPathLocked,
@@ -178,6 +179,7 @@ export function createGestureRecognizer({
   onStepErr,
   isKeyboardAssistEnabled = () => false,
 }) {
+  const inputEl = targetEl || canvasEl;
   let activeTrick = null;
   let guideRect = null;
   let resolved = false;
@@ -345,6 +347,7 @@ export function createGestureRecognizer({
 
   const onPointerDown = (e) => {
     if (!activeTrick || resolved) return;
+    if (e.target?.closest?.('button, a, [role="radio"], [role="slider"], dialog, [role="dialog"]')) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
     pointerTypeSeen = e.pointerType || "touch";
@@ -353,12 +356,6 @@ export function createGestureRecognizer({
     }
     if (pointerTypeSeen === "mouse" && activeTrick.fingers === 2) {
       isDesktopSequential = true;
-    }
-
-    try {
-      canvasEl.setPointerCapture?.(e.pointerId);
-    } catch {
-      // Ignore synthetic pointer capture errors
     }
 
     const pt = toLocalNorm(e.clientX, e.clientY);
@@ -532,7 +529,7 @@ export function createGestureRecognizer({
     }
   };
 
-  canvasEl.addEventListener("pointerdown", onPointerDown);
+  inputEl.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("pointermove", onPointerMove, { passive: true });
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerUp);
@@ -569,7 +566,7 @@ export function createGestureRecognizer({
 
   const dispose = () => {
     cancel();
-    canvasEl.removeEventListener("pointerdown", onPointerDown);
+    inputEl.removeEventListener("pointerdown", onPointerDown);
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerUp);

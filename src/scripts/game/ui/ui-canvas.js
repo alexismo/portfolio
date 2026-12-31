@@ -60,9 +60,9 @@ fn fs_main(in: VertexOut) -> @location(0) vec4f {
   let aspect = u.resolution.x / max(u.resolution.y, 1.0);
   let grid = vec2f(max(1.0, floor(u.pixelHeight * aspect + 0.5)), max(1.0, u.pixelHeight));
   let pix = floor(in.uv * grid);
-  let snappedUv = (pix + 0.5) / grid;
+  let snappedUv = (pix + vec2f(0.5)) / grid;
 
-  let cellOffset = 0.25 / grid;
+  let cellOffset = vec2f(0.25) / grid;
   let texel = (
     textureSampleLevel(uTex, uSampler, snappedUv + vec2f(-cellOffset.x, -cellOffset.y), 0.0) +
     textureSampleLevel(uTex, uSampler, snappedUv + vec2f( cellOffset.x, -cellOffset.y), 0.0) +
@@ -71,13 +71,13 @@ fn fs_main(in: VertexOut) -> @location(0) vec4f {
   ) * 0.25;
 
   if (texel.a < 0.04) {
-    return vec4f(0.0);
+    return vec4f(0.0, 0.0, 0.0, 0.0);
   }
 
-  var color = clamp(texel.rgb / max(texel.a, 0.04), vec3f(0.0), vec3f(1.0));
+  var color = clamp(texel.rgb / vec3f(max(texel.a, 0.04)), vec3f(0.0), vec3f(1.0));
   let dither = (bayer4x4(pix) - 0.5) / 31.0;
-  color = clamp(color + dither, vec3f(0.0), vec3f(1.0));
-  color = floor(color * 31.0 + 0.5) / 31.0;
+  color = clamp(color + vec3f(dither), vec3f(0.0), vec3f(1.0));
+  color = floor(color * 31.0 + vec3f(0.5)) / 31.0;
 
   let rowMod = pix.y - floor(pix.y * 0.5) * 2.0;
   let scanline = select(0.95, 1.0, rowMod < 1.0);
@@ -98,7 +98,7 @@ const VERT_SRC = /* glsl */ `#version 300 es
 `;
 
 const FRAG_SRC = /* glsl */ `#version 300 es
-  precision mediump float;
+  precision highp float;
   uniform sampler2D uTex;
   uniform vec2 uResolution;
   uniform float uPixelHeight;
@@ -242,9 +242,32 @@ function allocateElementTextureWebGL(gl, texture, state, width, height) {
   state.height = height;
 }
 
-function uploadElementWebGL(gl, canvas, texture, element, state, diag, allowFallbackSize = false) {
+function clampTextureSize(size, maxDim) {
+  if (!size) return null;
+  const limit = Math.max(1, maxDim || 4096);
+  let { width, height } = size;
+  if (width <= 0 || height <= 0) return null;
+  if (width > limit || height > limit) {
+    const scale = limit / Math.max(width, height);
+    width = Math.max(1, Math.floor(width * scale));
+    height = Math.max(1, Math.floor(height * scale));
+  }
+  return { width, height };
+}
+
+function uploadElementWebGL(
+  gl,
+  canvas,
+  texture,
+  element,
+  state,
+  diag,
+  allowFallbackSize = false,
+  maxTexSize = 4096
+) {
   let size = getElementImageSize(canvas, element, diag);
   if (!size && allowFallbackSize) size = getFallbackBackingSize(canvas, element);
+  size = clampTextureSize(size, maxTexSize);
   if (!size) return false;
   const { width, height } = size;
 
@@ -384,6 +407,10 @@ function wireLifecycle({
   onDraw,
   onDisposeGpu,
   onPs1Change,
+  onBindFallback,
+  onBeforeFirstFrame,
+  onAfterFirstFrame,
+  onFallback,
 }) {
   let active = true;
   let statusReason = "active";
@@ -395,6 +422,7 @@ function wireLifecycle({
   };
   let needsUpload = true;
   let disposed = false;
+  let firstFrameChecked = false;
   let watchdogId = 0;
 
   const useEventListener = typeof canvas.addEventListener === "function";
@@ -440,22 +468,36 @@ function wireLifecycle({
     if (err) console.warn(`[ui-canvas] Falling back to DOM overlay (${reason}):`, snapshot, err);
     else console.warn(`[ui-canvas] Falling back to DOM overlay (${reason}):`, snapshot);
     teardownToDom(reason);
+    onFallback?.(reason, err);
   };
+
+  onBindFallback?.(fallbackToDom);
 
   const onPaint = (event) => {
     if (disposed) return;
     diag.paintCount += 1;
     const hasChanges =
       event?.changedElements === undefined ? true : event.changedElements.length > 0;
-    if (needsUpload || hasChanges) {
+    const willUpload = needsUpload || hasChanges;
+    const checkFirstFrame = !firstFrameChecked && (willUpload || diag.uploadedCount > 0);
+    let openedScopes = false;
+
+    if (checkFirstFrame && onBeforeFirstFrame) {
+      openedScopes = Boolean(onBeforeFirstFrame());
+    }
+
+    let uploadedThisPaint = false;
+    if (willUpload) {
       try {
         const uploaded = onUpload(diag, diag.paintCount >= 3);
         if (uploaded) {
           needsUpload = false;
+          uploadedThisPaint = true;
           diag.uploadedCount += 1;
           clearWatchdog();
         }
       } catch (err) {
+        if (openedScopes) onAfterFirstFrame?.({ didRender: false, aborted: true });
         fallbackToDom("upload-error", err);
         return;
       }
@@ -464,8 +506,17 @@ function wireLifecycle({
     try {
       onDraw();
     } catch (err) {
+      if (openedScopes) onAfterFirstFrame?.({ didRender: false, aborted: true });
       fallbackToDom("draw-error", err);
       return;
+    }
+
+    if (checkFirstFrame) {
+      const didRender = uploadedThisPaint || diag.uploadedCount > 0;
+      if (didRender) firstFrameChecked = true;
+      if (openedScopes || didRender) {
+        onAfterFirstFrame?.({ didRender, aborted: false });
+      }
     }
 
     try {
@@ -552,13 +603,36 @@ function wireLifecycle({
   };
 }
 
-async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watchdogMs }) {
+async function tryInitWebGPUUiCanvas({
+  appEl,
+  uiLayerEl,
+  pixelHeight,
+  ps1Enabled,
+  watchdogMs,
+  onFallback,
+}) {
   if (typeof navigator === "undefined" || !navigator.gpu) return null;
 
   const shell = createCanvasShell(appEl, uiLayerEl);
   let device = null;
   let uniformBuffer = null;
   const textureState = { texture: null };
+  let triggerFallback = null;
+  let onUncapturedError = null;
+  let isCleanedUp = false;
+
+  const cleanupDevice = () => {
+    if (isCleanedUp) return;
+    isCleanedUp = true;
+    if (onUncapturedError && device?.removeEventListener) {
+      device.removeEventListener("uncapturederror", onUncapturedError);
+    }
+    textureState.texture?.destroy?.();
+    textureState.texture = null;
+    uniformBuffer?.destroy?.();
+    uniformBuffer = null;
+    device?.destroy?.();
+  };
 
   try {
     const context = shell.canvas.getContext("webgpu");
@@ -575,7 +649,7 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
 
     device = await adapter.requestDevice();
     if (!device?.queue || typeof device.queue.drawElementImageToTexture !== "function") {
-      device?.destroy?.();
+      cleanupDevice();
       shell.unwrapCanvasFromDom();
       return null;
     }
@@ -588,7 +662,18 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
     context.configure({ device, format, alphaMode: "premultiplied" });
 
     const shaderModule = device.createShaderModule({ code: WGSL_UI_SHADER });
-    const pipeline = device.createRenderPipeline({
+    if (typeof shaderModule?.getCompilationInfo === "function") {
+      const info = await shaderModule.getCompilationInfo();
+      const errors = (info?.messages || []).filter((m) => m.type === "error");
+      if (errors.length > 0) {
+        console.warn("[ui-canvas] WGSL shader compilation error; trying WebGL2:", errors);
+        cleanupDevice();
+        shell.unwrapCanvasFromDom();
+        return null;
+      }
+    }
+
+    const pipelineDesc = {
       layout: "auto",
       vertex: { module: shaderModule, entryPoint: "vs_main" },
       fragment: {
@@ -605,7 +690,12 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
         ],
       },
       primitive: { topology: "triangle-strip" },
-    });
+    };
+
+    const pipeline =
+      typeof device.createRenderPipelineAsync === "function"
+        ? await device.createRenderPipelineAsync(pipelineDesc)
+        : device.createRenderPipeline(pipelineDesc);
 
     const uniformData = new Float32Array(4);
     const uniformUsage =
@@ -621,8 +711,23 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
       addressModeV: "clamp-to-edge",
     });
 
+    const maxDim = device.limits?.maxTextureDimension2D || 4096;
     let bindGroup = null;
     let ps1Active = Boolean(ps1Enabled);
+    let uploadMode = null; // null | "dict" | "positional"
+
+    onUncapturedError = (event) => {
+      const err = event?.error || event;
+      triggerFallback?.("webgpu-uncaptured-error", err);
+    };
+    device.addEventListener?.("uncapturederror", onUncapturedError);
+
+    if (device.lost && typeof device.lost.then === "function") {
+      device.lost.then((info) => {
+        if (isCleanedUp || info?.reason === "destroyed") return;
+        triggerFallback?.("webgpu-device-lost", info);
+      });
+    }
 
     const rebuildBindGroup = (tex) => {
       bindGroup = device.createBindGroup({
@@ -635,6 +740,39 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
       });
     };
 
+    const drawElementToTex = (tex, width, height) => {
+      if (uploadMode === "positional") {
+        device.queue.drawElementImageToTexture(
+          uiLayerEl,
+          { texture: tex },
+          { width, height }
+        );
+        return;
+      }
+      try {
+        device.queue.drawElementImageToTexture(
+          { source: uiLayerEl },
+          { texture: tex, size: { width, height } }
+        );
+        uploadMode = "dict";
+      } catch (err) {
+        if (uploadMode === null && err instanceof TypeError) {
+          device.queue.drawElementImageToTexture(
+            uiLayerEl,
+            { texture: tex },
+            { width, height }
+          );
+          uploadMode = "positional";
+          return;
+        }
+        throw err;
+      }
+    };
+
+    const canUseScopes =
+      typeof device.pushErrorScope === "function" &&
+      typeof device.popErrorScope === "function";
+
     return wireLifecycle({
       appEl,
       uiLayerEl,
@@ -643,17 +781,44 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
       unwrapCanvasFromDom: shell.unwrapCanvasFromDom,
       backend: "webgpu",
       watchdogMs,
+      onBindFallback: (fn) => {
+        triggerFallback = fn;
+      },
+      onFallback,
+      onBeforeFirstFrame: () => {
+        if (!canUseScopes) return false;
+        device.pushErrorScope("validation");
+        device.pushErrorScope("out-of-memory");
+        return true;
+      },
+      onAfterFirstFrame: ({ didRender, aborted }) => {
+        if (!canUseScopes) return;
+        const oomPromise = device.popErrorScope();
+        const valPromise = device.popErrorScope();
+        if (aborted || !didRender) {
+          oomPromise?.catch?.(() => {});
+          valPromise?.catch?.(() => {});
+          return;
+        }
+        Promise.all([valPromise, oomPromise])
+          .then(([valErr, oomErr]) => {
+            if (isCleanedUp) return;
+            const gpuErr = valErr || oomErr;
+            if (gpuErr) {
+              triggerFallback?.("webgpu-validation-error", gpuErr);
+            }
+          })
+          .catch(() => {});
+      },
       onUpload: (diag, allowFallbackSize) => {
         let size = getElementImageSize(shell.canvas, uiLayerEl, diag);
         if (!size && allowFallbackSize) size = getFallbackBackingSize(shell.canvas, uiLayerEl);
+        size = clampTextureSize(size, maxDim);
         if (!size) return false;
         const prevTex = textureState.texture;
         const tex = ensureElementTextureWebGPU(device, textureState, size.width, size.height);
         if (tex !== prevTex || !bindGroup) rebuildBindGroup(tex);
-        device.queue.drawElementImageToTexture(
-          { source: uiLayerEl },
-          { texture: tex, size: { width: size.width, height: size.height } }
-        );
+        drawElementToTex(tex, size.width, size.height);
         return true;
       },
       onDraw: () => {
@@ -682,21 +847,14 @@ async function tryInitWebGPUUiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled
         passEncoder.end();
         device.queue.submit([encoder.finish()]);
       },
-      onDisposeGpu: () => {
-        textureState.texture?.destroy?.();
-        textureState.texture = null;
-        uniformBuffer?.destroy?.();
-        device?.destroy?.();
-      },
+      onDisposeGpu: cleanupDevice,
       onPs1Change: (enabled) => {
         ps1Active = enabled;
       },
     });
   } catch (err) {
     console.warn("[ui-canvas] WebGPU HTML-in-Canvas init failed; trying WebGL2:", err);
-    textureState.texture?.destroy?.();
-    uniformBuffer?.destroy?.();
-    device?.destroy?.();
+    cleanupDevice();
     shell.unwrapCanvasFromDom();
     return null;
   }
@@ -752,7 +910,17 @@ function tryInitWebGL2UiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watc
 
   const texture = gl.createTexture();
   const textureState = { width: 0, height: 0 };
+  const maxTexSize =
+    (typeof gl.getParameter === "function" && gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 4096;
+  const noError = gl.NO_ERROR ?? 0;
   let ps1Active = Boolean(ps1Enabled);
+  let triggerFallback = null;
+
+  const onContextLost = (e) => {
+    e?.preventDefault?.();
+    triggerFallback?.("webgl-context-lost");
+  };
+  shell.canvas.addEventListener?.("webglcontextlost", onContextLost);
 
   return wireLifecycle({
     appEl,
@@ -762,6 +930,23 @@ function tryInitWebGL2UiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watc
     unwrapCanvasFromDom: shell.unwrapCanvasFromDom,
     backend: "webgl2",
     watchdogMs,
+    onBindFallback: (fn) => {
+      triggerFallback = fn;
+    },
+    onBeforeFirstFrame: () => {
+      if (typeof gl.getError !== "function") return false;
+      for (let i = 0; i < 8; i += 1) {
+        if (gl.getError() === noError) break;
+      }
+      return true;
+    },
+    onAfterFirstFrame: ({ didRender, aborted }) => {
+      if (aborted || !didRender || typeof gl.getError !== "function") return;
+      const err = gl.getError();
+      if (err && err !== noError) {
+        triggerFallback?.(`webgl-gl-error-${err}`);
+      }
+    },
     onUpload: (diag, allowFallbackSize) =>
       uploadElementWebGL(
         gl,
@@ -770,7 +955,8 @@ function tryInitWebGL2UiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watc
         uiLayerEl,
         textureState,
         diag,
-        allowFallbackSize
+        allowFallbackSize,
+        maxTexSize
       ),
     onDraw: () => {
       gl.viewport(0, 0, shell.canvas.width, shell.canvas.height);
@@ -793,6 +979,7 @@ function tryInitWebGL2UiCanvas({ appEl, uiLayerEl, pixelHeight, ps1Enabled, watc
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     },
     onDisposeGpu: () => {
+      shell.canvas.removeEventListener?.("webglcontextlost", onContextLost);
       gl.deleteTexture(texture);
       gl.deleteBuffer(quadBuffer);
       gl.deleteProgram(program);
@@ -820,20 +1007,54 @@ export async function createPS1UiCanvas({
     return createNoopController("unsupported");
   }
 
+  let externallyDisposed = false;
+  let lastPs1Enabled = Boolean(ps1Enabled);
+  let activeCtrl = createNoopController("initializing");
+
+  const startWebGL2Fallback = () => {
+    if (externallyDisposed) return;
+    activeCtrl = tryInitWebGL2UiCanvas({
+      appEl,
+      uiLayerEl,
+      pixelHeight,
+      ps1Enabled: lastPs1Enabled,
+      watchdogMs,
+    });
+  };
+
   const gpuCtrl = await tryInitWebGPUUiCanvas({
     appEl,
     uiLayerEl,
     pixelHeight,
-    ps1Enabled,
+    ps1Enabled: lastPs1Enabled,
     watchdogMs,
+    onFallback: startWebGL2Fallback,
   });
-  if (gpuCtrl) return gpuCtrl;
 
-  return tryInitWebGL2UiCanvas({
-    appEl,
-    uiLayerEl,
-    pixelHeight,
-    ps1Enabled,
-    watchdogMs,
-  });
+  if (gpuCtrl) {
+    activeCtrl = gpuCtrl;
+  } else {
+    startWebGL2Fallback();
+  }
+
+  return {
+    get supported() {
+      return activeCtrl.supported;
+    },
+    get canvas() {
+      return activeCtrl.canvas;
+    },
+    isSupported: () => activeCtrl.isSupported(),
+    getStatus: () => activeCtrl.getStatus(),
+    requestPaint: () => activeCtrl.requestPaint(),
+    markDirty: () => activeCtrl.markDirty(),
+    setPS1Enabled: (enabled) => {
+      lastPs1Enabled = Boolean(enabled);
+      activeCtrl.setPS1Enabled(lastPs1Enabled);
+    },
+    dispose: () => {
+      externallyDisposed = true;
+      activeCtrl.dispose();
+    },
+  };
 }
