@@ -14,6 +14,15 @@ const summerChip = await getImage({ src: skinSummerImg, width: 96, format: "webp
 const montrealCard = await getImage({ src: cityMontrealImg, width: 560, format: "webp" });
 const umeaCard = await getImage({ src: cityUmeaImg, width: 560, format: "webp" });
 const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: "webp" });
+
+const siteOrigin =
+  process.env.CF_PAGES_BRANCH &&
+  process.env.CF_PAGES_BRANCH !== "main" &&
+  process.env.CF_PAGES_URL
+    ? process.env.CF_PAGES_URL.replace(/\/$/, "")
+    : (Astro.site?.origin ?? "https://alexismorin.com");
+const ogPageUrl = `${siteOrigin}/skate`;
+const ogImageUrl = `${siteOrigin}/game/og-skate.jpg`;
 ---
 
 <!doctype html>
@@ -28,8 +37,8 @@ const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: 
     <meta property="og:title" content="Alexis Morin — Skate" />
     <meta property="og:description" content="Drop into Montréal, Umeå, and Shanghai in a retro PS1-style skateboarding runner." />
     <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://alexismorin.com/skate" />
-    <meta property="og:image" content="https://alexismorin.com/game/og-skate.jpg" />
+    <meta property="og:url" content={ogPageUrl} />
+    <meta property="og:image" content={ogImageUrl} />
     <meta property="og:image:type" content="image/jpeg" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -37,7 +46,7 @@ const shanghaiCard = await getImage({ src: cityShanghaiImg, width: 560, format: 
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Alexis Morin — Skate" />
     <meta name="twitter:description" content="Drop into Montréal, Umeå, and Shanghai in a retro PS1-style skateboarding runner." />
-    <meta name="twitter:image" content="https://alexismorin.com/game/og-skate.jpg" />
+    <meta name="twitter:image" content={ogImageUrl} />
     <meta name="twitter:site" content="@thealexismorin" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   </head>
