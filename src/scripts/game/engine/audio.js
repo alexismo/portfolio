@@ -680,17 +680,19 @@ export function createAudioEngine() {
     grindRingOsc.start();
   };
 
-  const updateGrind = ({ active, speed = 15 }) => {
+  const updateGrind = ({ active, speed = 15, isSlide = false }) => {
     if (disposed || !ctx || ctx.state !== "running") return;
     if (active && !grindGain) ensureGrindNodes();
     if (!grindGain) return;
     const now = ctx.currentTime;
-    const target = active && !paused && !muted ? 0.24 : 0;
+    const target = active && !paused && !muted ? (isSlide ? 0.2 : 0.24) : 0;
     grindGain.gain.setTargetAtTime(target, now, active ? 0.03 : 0.04);
     if (active && grindFilter && grindRingOsc) {
       const t = Math.max(0, Math.min(1, (speed - 12) / 12));
-      grindFilter.frequency.setTargetAtTime(1700 + t * 1100, now, 0.06);
-      grindRingOsc.frequency.setTargetAtTime(520 + t * 240, now, 0.06);
+      const filterFreq = isSlide ? 950 + t * 520 : 1700 + t * 1100;
+      const ringFreq = isSlide ? 260 + t * 120 : 520 + t * 240;
+      grindFilter.frequency.setTargetAtTime(filterFreq, now, 0.06);
+      grindRingOsc.frequency.setTargetAtTime(ringFreq, now, 0.06);
     }
   };
 

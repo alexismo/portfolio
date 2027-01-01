@@ -1402,6 +1402,264 @@ def build_skate_animations(arm_obj):
             return pose
         return lerp_pose(p_caught, vic0, smooth((u - 0.78) / 0.22))
 
+    # --- 6 Bespoke Rail Grind & Slide Animations (36 frames / 1.2s seamless loops) ---
+    def _grind_feet_for_tilt(pitch_x, roll_z, nose_x=FOOT_NOSE[0], tail_x=FOOT_TAIL[0], y_shift=0.0):
+        """Compute exact Blender armature-space ankle targets glued to a pitched/rolled deck."""
+        cos_p, sin_p = math.cos(pitch_x), math.sin(pitch_x)
+        cos_r, sin_r = math.cos(roll_z), math.sin(roll_z)
+        ny = FOOT_NOSE[1] + y_shift
+        ty = FOOT_TAIL[1] + y_shift
+        fl = (
+            nose_x * cos_p,
+            ny * cos_r,
+            0.125 + nose_x * sin_p - ny * sin_r,
+        )
+        fr = (
+            tail_x * cos_p,
+            ty * cos_r,
+            0.125 + tail_x * sin_p - ty * sin_r,
+        )
+        return fl, fr
+
+    def pose_grind_5050(t):
+        # 50-50 Grind: both trucks locked straight on rail, athletic low crouch, wide balance arms
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        fl, fr = _grind_feet_for_tilt(0.0, 0.0)
+        return {
+            "hips_loc": (0.015 * sway, 0.035 + 0.012 * sway, -0.195 + 0.012 * bob),
+            "hips_rot": (16.0 + 2.0 * bob, 4.0 * sway, -2.0),
+            "spine_rot": (12.0, -3.5 * sway, 8.0),
+            "chest_rot": (8.0, 3.0 * sway, 12.0),
+            "neck_rot": (-10.0, 0.0, 18.0),
+            "head_rot": (-12.0 + 2.0 * bob, -3.0 * sway, 38.0),
+            "arm_L": (
+                (0.88, -0.14 + 0.08 * sway, -0.26 + 0.14 * sway),
+                (0.96, -0.18 + 0.06 * sway, -0.06 + 0.16 * sway),
+                (0.95, -0.16, -0.04 + 0.14 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.88, 0.06 - 0.08 * sway, -0.28 - 0.14 * sway),
+                (-0.96, -0.06 - 0.06 * sway, -0.08 - 0.16 * sway),
+                (-0.95, -0.08, -0.06 - 0.14 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.42, -0.95, 0.22),
+            "pole_R": (-0.42, -0.95, 0.22),
+            "foot_yaw_L": 18.0,
+            "foot_yaw_R": -8.0,
+        }
+
+    def pose_grind_50(t):
+        # 5-0 Grind: back truck locked on rail, nose pitched +20.6 deg UP, weight leaned back over tail
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        pitch_x = 0.36
+        fl, fr = _grind_feet_for_tilt(pitch_x, 0.0, nose_x=0.195, tail_x=-0.235)
+        f_roll = -math.degrees(pitch_x)
+        return {
+            "hips_loc": (-0.125 + 0.015 * sway, 0.030, -0.210 + 0.012 * bob),
+            "hips_rot": (12.0, -11.0 + 3.0 * sway, -4.0),
+            "spine_rot": (8.0, -5.0 - 2.0 * sway, 10.0),
+            "chest_rot": (5.0, 2.0 * sway, 14.0),
+            "neck_rot": (-6.0, 4.0, 18.0),
+            "head_rot": (-8.0, 6.0, 38.0),
+            "shoulder_lift_L": 14.0,
+            "arm_L": (
+                (0.78, -0.18, 0.34 + 0.12 * sway),
+                (0.84, -0.26, 0.44 + 0.14 * sway),
+                (0.80, -0.22, 0.46 + 0.14 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.84, 0.10, -0.44 - 0.10 * sway),
+                (-0.92, -0.04, -0.34 - 0.12 * sway),
+                (-0.90, -0.06, -0.32 - 0.12 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.46, -0.94, 0.28),
+            "pole_R": (-0.34, -0.95, 0.22),
+            "foot_yaw_L": 20.0,
+            "foot_yaw_R": -10.0,
+            "foot_roll_L": f_roll,
+            "foot_roll_R": f_roll,
+        }
+
+    def pose_grind_nose(t):
+        # Nosegrind: front truck locked on rail, tail pitched +20.6 deg UP (nose down), weight forward over nose
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        pitch_x = -0.36
+        fl, fr = _grind_feet_for_tilt(pitch_x, 0.0, nose_x=0.235, tail_x=-0.195)
+        f_roll = -math.degrees(pitch_x)
+        return {
+            "hips_loc": (0.135 + 0.014 * sway, 0.025, -0.205 + 0.012 * bob),
+            "hips_rot": (16.0, 12.0 + 3.0 * sway, -4.0),
+            "spine_rot": (12.0, 4.0 - 2.0 * sway, 10.0),
+            "chest_rot": (8.0, -3.0 + 2.0 * sway, 14.0),
+            "neck_rot": (-10.0, -4.0, 18.0),
+            "head_rot": (-10.0, -6.0, 38.0),
+            "shoulder_lift_R": 14.0,
+            "arm_L": (
+                (0.84, -0.26, -0.44 + 0.10 * sway),
+                (0.90, -0.30, -0.32 + 0.12 * sway),
+                (0.88, -0.26, -0.28 + 0.12 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.78, 0.14, 0.36 - 0.12 * sway),
+                (-0.86, 0.06, 0.44 - 0.14 * sway),
+                (-0.84, 0.04, 0.46 - 0.14 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.36, -0.95, 0.22),
+            "pole_R": (-0.46, -0.94, 0.30),
+            "foot_yaw_L": 22.0,
+            "foot_yaw_R": -12.0,
+            "foot_roll_L": f_roll,
+            "foot_roll_R": f_roll,
+        }
+
+    def pose_grind_crook(t):
+        # Crooked Grind: front truck pinched crooked (-30 deg yaw, tail kicked up -18.3 deg pitch, -10.3 deg roll)
+        # Weight stacked over front truck, shoulders & head counter-rotated toward direction of travel (+Z)
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        pitch_x = -0.32
+        roll_z = -0.18
+        fl, fr = _grind_feet_for_tilt(pitch_x, roll_z, nose_x=0.240, tail_x=-0.195)
+        f_roll = -math.degrees(pitch_x)
+        f_pitch = -math.degrees(roll_z)
+        return {
+            "hips_loc": (0.140 + 0.014 * sway, -0.020, -0.225 + 0.012 * bob),
+            "hips_rot": (18.0, 10.0 + 2.5 * sway, 8.0),
+            "spine_rot": (12.0, 3.0 - 2.0 * sway, 18.0),
+            "chest_rot": (8.0, -2.0 + 2.0 * sway, 22.0),
+            "neck_rot": (-10.0, -4.0, 20.0),
+            "head_rot": (-10.0, -5.0, 34.0),
+            "shoulder_lift_R": 16.0,
+            "arm_L": (
+                (0.76, -0.44, -0.42 + 0.10 * sway),
+                (0.82, -0.48, -0.26 + 0.12 * sway),
+                (0.80, -0.46, -0.22 + 0.12 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.82, 0.24, 0.40 - 0.12 * sway),
+                (-0.88, 0.18, 0.46 - 0.14 * sway),
+                (-0.86, 0.16, 0.48 - 0.14 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.44, -0.95, 0.22),
+            "pole_R": (-0.42, -0.92, 0.32),
+            "foot_yaw_L": 28.0,
+            "foot_yaw_R": -12.0,
+            "foot_pitch_L": f_pitch,
+            "foot_pitch_R": f_pitch,
+            "foot_roll_L": f_roll,
+            "foot_roll_R": f_roll,
+        }
+
+    def pose_grind_smith(t):
+        # Backside Smith Grind: back truck locked on rail, nose dipped -25.2 deg DOWN beside rail (-33 deg yaw, +16 deg roll)
+        # Weight crouched deeply BACK over the back truck while front leg stomps down onto the dipped nose!
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        pitch_x = -0.44
+        roll_z = 0.28
+        fl, fr = _grind_feet_for_tilt(pitch_x, roll_z, nose_x=0.225, tail_x=-0.225)
+        f_roll = -math.degrees(pitch_x)
+        f_pitch = -math.degrees(roll_z)
+        return {
+            "hips_loc": (-0.145 + 0.014 * sway, 0.072, -0.245 + 0.012 * bob),
+            "hips_rot": (16.0, -10.0 + 2.5 * sway, 8.0),
+            "spine_rot": (10.0, -4.0 - 2.0 * sway, 16.0),
+            "chest_rot": (6.0, 2.0 * sway, 22.0),
+            "neck_rot": (-8.0, 4.0, 22.0),
+            "head_rot": (-8.0, 5.0, 34.0),
+            "shoulder_lift_L": 14.0,
+            "arm_L": (
+                (0.76, -0.36, 0.30 + 0.12 * sway),
+                (0.84, -0.42, 0.38 + 0.14 * sway),
+                (0.82, -0.40, 0.40 + 0.14 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.84, 0.28, -0.38 - 0.10 * sway),
+                (-0.92, 0.16, -0.26 - 0.12 * sway),
+                (-0.90, 0.14, -0.24 - 0.12 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.48, -0.94, 0.18),
+            "pole_R": (-0.36, -0.95, 0.28),
+            "foot_yaw_L": 22.0,
+            "foot_yaw_R": -12.0,
+            "foot_pitch_L": f_pitch,
+            "foot_pitch_R": f_pitch,
+            "foot_roll_L": f_roll,
+            "foot_roll_R": f_roll,
+        }
+
+    def pose_grind_boardslide(t):
+        # Backside Boardslide: board 90 deg perpendicular across rail, chest facing forward (-Y Blender -> -Z Three.js)
+        # Deep centered crouch with classic counter-rotated shoulders and wide trail-balanced arms!
+        a = t * 2.0 * math.pi
+        sway = math.sin(a)
+        bob = math.cos(a * 2.0)
+        roll_z = 0.04
+        fl, fr = _grind_feet_for_tilt(0.0, roll_z, nose_x=0.220, tail_x=-0.220)
+        f_pitch = -math.degrees(roll_z)
+        return {
+            "hips_loc": (0.018 * sway, 0.045, -0.245 + 0.014 * bob),
+            "hips_rot": (18.0 + 2.0 * bob, 4.0 * sway, -6.0),
+            "spine_rot": (12.0, -3.0 * sway, -12.0),
+            "chest_rot": (8.0, 2.5 * sway, -12.0),
+            "neck_rot": (-10.0, 0.0, 14.0),
+            "head_rot": (-12.0 + 2.0 * bob, -2.5 * sway, 16.0),
+            "arm_L": (
+                (0.84, -0.36 + 0.08 * sway, -0.18 + 0.14 * sway),
+                (0.92, -0.32 + 0.06 * sway, 0.02 + 0.16 * sway),
+                (0.90, -0.28, 0.06 + 0.14 * sway),
+                0.0,
+            ),
+            "arm_R": (
+                (-0.84, 0.28 - 0.08 * sway, -0.22 - 0.14 * sway),
+                (-0.92, 0.18 - 0.06 * sway, -0.02 - 0.16 * sway),
+                (-0.90, 0.14, 0.02 - 0.14 * sway),
+                0.0,
+            ),
+            "arms_follow_chest": False,
+            "foot_L": fl,
+            "foot_R": fr,
+            "pole_L": (0.44, -0.95, 0.24),
+            "pole_R": (-0.44, -0.95, 0.24),
+            "foot_yaw_L": 14.0,
+            "foot_yaw_R": -14.0,
+            "foot_pitch_L": f_pitch,
+            "foot_pitch_R": f_pitch,
+        }
+
     make_action("StartIdle", 48, pose_start_idle)
     make_action("SkateThrowDown", 50, pose_throw_down, step=2)
     make_action("SkateCruise", 36, pose_cruise)
@@ -1418,6 +1676,12 @@ def build_skate_animations(arm_obj):
     make_action("SkateBail", 28, pose_bail)
     make_action("SkatePowerslide", 66, pose_powerslide, step=2)
     make_action("SkateVictory", 48, pose_victory)
+    make_action("Grind5050", 36, pose_grind_5050, step=3)
+    make_action("Grind50", 36, pose_grind_50, step=3)
+    make_action("GrindNose", 36, pose_grind_nose, step=3)
+    make_action("GrindCrook", 36, pose_grind_crook, step=3)
+    make_action("GrindSmith", 36, pose_grind_smith, step=3)
+    make_action("GrindBoardslide", 36, pose_grind_boardslide, step=3)
 
     return actions
 
@@ -2071,6 +2335,110 @@ def render_contact_sheet(board_root, collectibles, arm_obj, winter_mesh, actions
         bpy.data.objects.remove(lo, do_unlink=True)
 
 
+def render_grind_verify_sheet(board_root, arm_obj, winter_mesh, actions):
+    """Render a 3x2 contact sheet showing all 6 rail grind/slide animations locked onto a PS1 rail."""
+    if not (winter_mesh and arm_obj):
+        return
+    scene = bpy.context.scene
+    cam_obj, ground, lights = bc.setup_render_scene(scene, res_x=480, res_y=420, samples=14)
+
+    # Build temporary PS1 rail matching obstacles.js (width 0.20m, yellow top strip 0.22m, height 0.74m)
+    rail_h = 0.74
+    rail_top_z = rail_h + 0.034
+    rail_objs = []
+
+    def make_solid_mat(name, color):
+        m = bpy.data.materials.new(name=name)
+        m.use_nodes = True
+        bsdf = m.node_tree.nodes.get("Principled BSDF")
+        if bsdf:
+            bsdf.inputs["Base Color"].default_value = (*color, 1.0)
+            bsdf.inputs["Roughness"].default_value = 0.65
+        return m
+
+    mat_metal = make_solid_mat("_RailMetal", (0.65, 0.74, 0.83))
+    mat_top = make_solid_mat("_RailTop", (1.0, 0.83, 0.23))
+    mat_post = make_solid_mat("_RailPost", (0.15, 0.19, 0.25))
+
+    def add_rail_box(name, loc, scale, mat):
+        bpy.ops.mesh.primitive_cube_add(size=1.0, location=loc)
+        obj = bpy.context.active_object
+        obj.name = name
+        obj.scale = scale
+        obj.data.materials.append(mat)
+        rail_objs.append(obj)
+
+    add_rail_box("_RailBar", (0.0, 0.0, rail_h - 0.06), (0.20, 4.4, 0.12), mat_metal)
+    add_rail_box("_RailTopStrip", (0.0, 0.0, rail_h + 0.012), (0.22, 4.44, 0.045), mat_top)
+    for py in (-1.5, 0.0, 1.5):
+        add_rail_box(f"_RailPost_{py}", (0.0, py, rail_h * 0.5 - 0.03), (0.12, 0.12, rail_h), mat_post)
+
+    board_root.hide_render = False
+    for c in board_root.children_recursive:
+        c.hide_render = False
+    winter_mesh.hide_render = False
+
+    # (label, clip, pitch_x, yaw_y, roll_z, contact_local_blender, cam_loc, cam_tgt)
+    # Reminder: in Blender verify space, travel forward = -Y, right/toeside = -X, left/heelside = +X, up = +Z
+    grind_tiles = [
+        ("g_5050", "Grind5050", 0.0, 0.0, 0.0, (0.0, 0.0, 0.024), (-3.15, 1.85, 1.62), (0.0, -0.10, 1.45)),
+        ("g_50", "Grind50", 0.36, 0.0, 0.0, (0.0, -0.215, 0.024), (-3.25, 1.45, 1.56), (0.0, -0.05, 1.48)),
+        ("g_nose", "GrindNose", -0.36, 0.0, 0.0, (0.0, 0.215, 0.024), (-3.25, 1.45, 1.56), (0.0, -0.05, 1.48)),
+        ("g_crook", "GrindCrook", -0.32, -0.52, -0.18, (0.0, 0.215, 0.024), (-3.05, 1.85, 1.54), (0.0, -0.05, 1.45)),
+        ("g_smith", "GrindSmith", -0.44, -0.58, 0.28, (0.0, -0.215, 0.018), (-3.20, 1.55, 1.46), (0.0, -0.05, 1.42)),
+        ("g_bsboard", "GrindBoardslide", 0.0, math.pi * 0.5, 0.04, (0.0, 0.0, 0.076), (-2.95, -2.15, 1.56), (0.0, 0.0, 1.42)),
+    ]
+
+    gr_tmp = []
+    board_root.rotation_mode = "QUATERNION"
+    for label, clip_name, pitch_x, yaw_y, roll_z, contact_bl, cam_loc, cam_tgt in grind_tiles:
+        act, _ = actions[clip_name]
+        arm_obj.animation_data.action = act
+        scene.frame_set(10)
+
+        # Match Three.js Euler(pitchX, yawY, rollZ, 'YXZ')
+        m_board = (
+            Matrix.Rotation(yaw_y, 4, "Z")
+            @ Matrix.Rotation(math.pi, 4, "Z")
+            @ Matrix.Rotation(pitch_x, 4, "X")
+            @ Matrix.Rotation(-roll_z, 4, "Y")
+        )
+        c_world = m_board @ Vector(contact_bl)
+        board_loc = Vector((-c_world.x, 0.0, rail_top_z - c_world.z))
+
+        board_root.rotation_quaternion = m_board.to_quaternion()
+        board_root.location = board_loc
+
+        arm_obj.rotation_euler = Euler((0.0, 0.0, -math.pi * 0.5 + yaw_y), "XYZ")
+        arm_obj.location = board_loc + Vector((0.0, 0.0, 0.080))
+        bpy.context.view_layer.update()
+
+        bc.point_camera(cam_obj, cam_loc, cam_tgt)
+        p_gr = os.path.join(RENDER_DIR, f"_tmp_{label}.png")
+        scene.render.filepath = p_gr
+        bpy.ops.render.render(write_still=True)
+        gr_tmp.append(p_gr)
+
+    board_root.rotation_mode = "XYZ"
+    board_root.rotation_euler = Euler((0.0, 0.0, 0.0), "XYZ")
+    board_root.location = Vector((0.0, 0.0, 0.0))
+
+    gr_sheet = os.path.join(RENDER_DIR, "grind_tricks_verify.png")
+    bc.make_contact_sheet(gr_tmp, cols=3, rows=2, out_path=gr_sheet)
+    print("[render] Saved:", gr_sheet)
+    for p in gr_tmp:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    for ro in rail_objs:
+        bpy.data.objects.remove(ro, do_unlink=True)
+    bpy.data.objects.remove(cam_obj, do_unlink=True)
+    bpy.data.objects.remove(ground, do_unlink=True)
+    for lo in lights:
+        bpy.data.objects.remove(lo, do_unlink=True)
+
+
 def export_glb(filepath, objects, include_anims=False, include_materials=True):
     bpy.ops.object.select_all(action="DESELECT")
     for o in objects:
@@ -2100,32 +2468,36 @@ def export_glb(filepath, objects, include_anims=False, include_materials=True):
 
 
 def main():
+    grinds_only = "--grinds-only" in sys.argv
     clear_all_objects()
     bpy.context.scene.render.fps = 30
 
-    # 1. Build & export Skateboard GLB
+    # 1. Build Skateboard (export unless --grinds-only)
     print("[board] Building PS1 skateboard...")
     board_root, deck_obj, wheel_objs = build_skateboard()
     board_tris = sum(len(p.vertices) - 2 for p in deck_obj.data.polygons)
     for w in wheel_objs:
         board_tris += sum(len(p.vertices) - 2 for p in w.data.polygons)
     print(f"[board] Total tris: {board_tris}")
-    export_glb(BOARD_GLB, [board_root, deck_obj, *wheel_objs], include_anims=False, include_materials=True)
+    if not grinds_only:
+        export_glb(BOARD_GLB, [board_root, deck_obj, *wheel_objs], include_anims=False, include_materials=True)
 
     # 2. Build & export Collectibles + 12 Word Letters GLB
-    print("[collectibles] Building Bagel, Crown, Shengjianbao, and 12 word letters...")
-    col_img = build_collectibles_texture()
-    col_mat = make_ps1_mat("Collectibles_PS1", col_img)
-    bagel = build_bagel(col_mat)
-    crown = build_crown(col_mat)
-    bun = build_shengjianbao(col_mat)
-    letter_chars = sorted(set("INTERACTIONDESIGNTOKEN"))
-    letters = [build_word_letter(ch, col_mat) for ch in letter_chars]
-    all_collectibles = [bagel, crown, bun, *letters]
-    export_glb(COLLECTIBLES_GLB, all_collectibles, include_anims=False, include_materials=True)
+    all_collectibles = []
+    if not grinds_only:
+        print("[collectibles] Building Bagel, Crown, Shengjianbao, and 12 word letters...")
+        col_img = build_collectibles_texture()
+        col_mat = make_ps1_mat("Collectibles_PS1", col_img)
+        bagel = build_bagel(col_mat)
+        crown = build_crown(col_mat)
+        bun = build_shengjianbao(col_mat)
+        letter_chars = sorted(set("INTERACTIONDESIGNTOKEN"))
+        letters = [build_word_letter(ch, col_mat) for ch in letter_chars]
+        all_collectibles = [bagel, crown, bun, *letters]
+        export_glb(COLLECTIBLES_GLB, all_collectibles, include_anims=False, include_materials=True)
 
-    # 3. Create 22-bone armature matching build_character.py & export 15 skate animations
-    print("[anims] Building 15 regular-stance skate animations...")
+    # 3. Create 22-bone armature matching build_character.py & export all 22 skate animations
+    print("[anims] Building 22 regular-stance skate animations (including 6 rail tricks)...")
     arm_obj = bc.create_armature()
     actions = build_skate_animations(arm_obj)
     bc.set_nla_tracks(arm_obj, actions, list(actions.keys()), mute=False)
@@ -2148,9 +2520,14 @@ def main():
                         mod.object = arm_obj
                 break
 
-    print("[render] Rendering skate assets contact sheet...")
-    render_contact_sheet(board_root, all_collectibles, arm_obj, winter_mesh, actions)
-    print("[done] Saved:", SHEET_PATH)
+    if grinds_only:
+        print("[render] Rendering 6 rail grind/slide verification contact sheet...")
+        render_grind_verify_sheet(board_root, arm_obj, winter_mesh, actions)
+    else:
+        print("[render] Rendering skate assets contact sheet...")
+        render_contact_sheet(board_root, all_collectibles, arm_obj, winter_mesh, actions)
+        render_grind_verify_sheet(board_root, arm_obj, winter_mesh, actions)
+        print("[done] Saved:", SHEET_PATH)
 
 
 if __name__ == "__main__":
