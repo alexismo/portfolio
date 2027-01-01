@@ -1836,7 +1836,7 @@ export async function initSkateGame() {
             tLookZ = p.lookZ;
             tFov = p.fov;
             tRoll = reducedMotion ? 0 : -grindCam.side * p.roll - balLean * 0.045;
-            damp = grindCtx ? 8.8 : 5.0;
+            damp = grindCtx ? 12.5 : 5.0;
           } else {
             const aheadY = track ? track.getGroundHeight(s.z - 6.0) : s.y;
             const lookYWorld = Math.max(s.y, aheadY) * 0.55 + Math.min(s.y, aheadY) * 0.45 + 1.05;
